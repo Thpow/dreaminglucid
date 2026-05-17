@@ -1,0 +1,16 @@
+# Build artifacts
+/target/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Config files with secrets
+config.json
+config.*.json
+
+# OS
+.DS_Store
+Thumbs.db

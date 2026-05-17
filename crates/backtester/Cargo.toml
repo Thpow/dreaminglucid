@@ -1,0 +1,22 @@
+[package]
+name = "backtester"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+core-types    = { workspace = true }
+event-model   = { workspace = true }
+risk-engine   = { workspace = true }
+prop-rules    = { workspace = true }
+execution-sim = { workspace = true }
+strategy-api  = { workspace = true }
+serde         = { workspace = true }
+serde_json    = { workspace = true }
+tracing       = { workspace = true }
+
+[dev-dependencies]
+market-data   = { workspace = true }
