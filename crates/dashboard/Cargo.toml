@@ -1,0 +1,28 @@
+[package]
+name = "dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+core-types  = { workspace = true }
+event-model = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+tokio       = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }
+rust-embed  = "8"
+backtester     = { workspace = true }
+market-data    = { workspace = true }
+regime-filter  = { workspace = true }
+prop-rules     = { workspace = true }
+strategy-api   = { workspace = true }
+anyhow         = { workspace = true }
+execution-sim  = { workspace = true }
+volume-profile = { workspace = true }
+rand           = { workspace = true }
+chrono         = { workspace = true }

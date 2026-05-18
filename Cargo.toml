@@ -20,6 +20,20 @@ members = [
     "crates/signal-server",
     "crates/runtime",
     "crates/cli",
+    "crates/volume-profile",
+    "crates/regime-filter",
+    "crates/param-sweep",
+    "crates/monte-carlo",
+    "crates/signal-quality",
+    "crates/databento",
+    "crates/order-book",
+    "crates/stress-test",
+    "crates/paper-trading",
+    "crates/ibkr",
+    "crates/oms",
+    "crates/risk-firewall",
+    "crates/persistence",
+    "crates/dashboard",
 ]
 
 [workspace.package]
@@ -50,6 +64,20 @@ signal-gen     = { path = "crates/signal-gen" }
 feed-handler   = { path = "crates/feed-handler" }
 signal-server  = { path = "crates/signal-server" }
 runtime        = { path = "crates/runtime" }
+volume-profile = { path = "crates/volume-profile" }
+regime-filter  = { path = "crates/regime-filter" }
+param-sweep    = { path = "crates/param-sweep" }
+monte-carlo    = { path = "crates/monte-carlo" }
+signal-quality = { path = "crates/signal-quality" }
+databento      = { path = "crates/databento" }
+order-book     = { path = "crates/order-book" }
+stress-test    = { path = "crates/stress-test" }
+paper-trading  = { path = "crates/paper-trading" }
+ibkr           = { path = "crates/ibkr" }
+oms            = { path = "crates/oms" }
+risk-firewall  = { path = "crates/risk-firewall" }
+persistence    = { path = "crates/persistence" }
+dashboard      = { path = "crates/dashboard" }
 
 # External
 serde       = { version = "1", features = ["derive"] }
@@ -71,6 +99,8 @@ futures-util = "0.3"
 reqwest     = { version = "0.12", features = ["json"] }
 uuid        = { version = "1", features = ["v4", "serde"] }
 chrono      = { version = "0.4", features = ["serde"] }
+flate2      = "1"
+rayon       = "1"
 
 [profile.release]
 lto = "thin"

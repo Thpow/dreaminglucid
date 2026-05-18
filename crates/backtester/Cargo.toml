@@ -8,15 +8,22 @@ authors.workspace = true
 publish = false
 
 [dependencies]
-core-types    = { workspace = true }
-event-model   = { workspace = true }
-risk-engine   = { workspace = true }
-prop-rules    = { workspace = true }
-execution-sim = { workspace = true }
-strategy-api  = { workspace = true }
-serde         = { workspace = true }
-serde_json    = { workspace = true }
-tracing       = { workspace = true }
+core-types     = { workspace = true }
+event-model    = { workspace = true }
+execution-sim  = { workspace = true }
+prop-rules     = { workspace = true }
+risk-engine    = { workspace = true }
+strategy-api   = { workspace = true }
+stats          = { workspace = true }
+volume-profile = { workspace = true }
+regime-filter  = { workspace = true }
+serde          = { workspace = true }
+serde_json     = { workspace = true }
+tracing        = { workspace = true }
+csv            = { workspace = true }
 
 [dev-dependencies]
 market-data   = { workspace = true }
+strategy-api  = { workspace = true }
+prop-rules    = { workspace = true }
+serde_json    = { workspace = true }

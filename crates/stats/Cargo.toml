@@ -8,7 +8,6 @@ authors.workspace = true
 publish = false
 
 [dependencies]
-backtester    = { workspace = true }
 serde         = { workspace = true }
 serde_json    = { workspace = true }
 statrs        = { workspace = true }

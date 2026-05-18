@@ -598,6 +598,343 @@ impl Indicator for Macd {
 }
 
 // ---------------------------------------------------------------------------
+// ADX (Average Directional Index) — Wilder smoothing
+// ---------------------------------------------------------------------------
+
+/// Average Directional Index. Measures *trend strength* (not direction).
+///
+/// ADX > 25 typically indicates a strong trend; ADX < 20 indicates a weak
+/// trend or chop. Computed via Wilder smoothing of `+DM`, `-DM`, and `TR`.
+///
+/// Output via [`Indicator::update`] is the ADX value itself. Use
+/// [`Adx::current`] to also retrieve `+DI` and `-DI`.
+pub struct Adx {
+    name: String,
+    period: usize,
+    smoothed_plus_dm: f64,
+    smoothed_minus_dm: f64,
+    smoothed_tr: f64,
+    adx: f64,
+    prev_high: f64,
+    prev_low: f64,
+    prev_close: f64,
+    count: usize,
+    /// Number of DX samples accumulated for the initial ADX average.
+    dx_samples: usize,
+}
+
+/// ADX output bundle (trend strength + directional indicators).
+#[derive(Debug, Clone, Copy)]
+pub struct AdxOutput {
+    /// ADX value (0–100).
+    pub adx: f64,
+    /// Plus directional indicator (+DI).
+    pub plus_di: f64,
+    /// Minus directional indicator (-DI).
+    pub minus_di: f64,
+}
+
+impl Adx {
+    /// Create an ADX with the given Wilder period (typically 14).
+    pub fn new(name: impl Into<String>, period: usize) -> Self {
+        assert!(period > 0);
+        Self {
+            name: name.into(),
+            period,
+            smoothed_plus_dm: 0.0,
+            smoothed_minus_dm: 0.0,
+            smoothed_tr: 0.0,
+            adx: 0.0,
+            prev_high: 0.0,
+            prev_low: 0.0,
+            prev_close: 0.0,
+            count: 0,
+            dx_samples: 0,
+        }
+    }
+
+    /// Current ADX value (may be zero if not yet primed).
+    pub fn value(&self) -> f64 {
+        self.adx
+    }
+
+    /// Current ADX + DI bundle. Returns `None` until primed (requires
+    /// `2 * period` bars: `period` for DM smoothing + `period` for ADX
+    /// smoothing).
+    pub fn current(&self) -> Option<AdxOutput> {
+        if self.dx_samples < self.period || self.smoothed_tr <= 0.0 {
+            return None;
+        }
+        let plus_di = 100.0 * self.smoothed_plus_dm / self.smoothed_tr;
+        let minus_di = 100.0 * self.smoothed_minus_dm / self.smoothed_tr;
+        Some(AdxOutput {
+            adx: self.adx,
+            plus_di,
+            minus_di,
+        })
+    }
+}
+
+impl Indicator for Adx {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn update(&mut self, bar: &Bar) -> Feature {
+        let high = bar.high.value();
+        let low = bar.low.value();
+        let close = bar.close.value();
+
+        if self.count == 0 {
+            self.prev_high = high;
+            self.prev_low = low;
+            self.prev_close = close;
+            self.count = 1;
+            return Feature::not_ready();
+        }
+
+        // Directional movement.
+        let up_move = high - self.prev_high;
+        let down_move = self.prev_low - low;
+        let plus_dm = if up_move > down_move && up_move > 0.0 {
+            up_move
+        } else {
+            0.0
+        };
+        let minus_dm = if down_move > up_move && down_move > 0.0 {
+            down_move
+        } else {
+            0.0
+        };
+
+        // True range.
+        let tr = (high - low)
+            .max((high - self.prev_close).abs())
+            .max((low - self.prev_close).abs());
+
+        // Wilder smoothing.
+        let p = self.period as f64;
+        if self.count <= self.period {
+            // Accumulating initial sums.
+            self.smoothed_plus_dm += plus_dm;
+            self.smoothed_minus_dm += minus_dm;
+            self.smoothed_tr += tr;
+        } else {
+            self.smoothed_plus_dm = self.smoothed_plus_dm - self.smoothed_plus_dm / p + plus_dm;
+            self.smoothed_minus_dm =
+                self.smoothed_minus_dm - self.smoothed_minus_dm / p + minus_dm;
+            self.smoothed_tr = self.smoothed_tr - self.smoothed_tr / p + tr;
+        }
+
+        self.prev_high = high;
+        self.prev_low = low;
+        self.prev_close = close;
+        self.count += 1;
+
+        // Need at least `period + 1` bars before we can compute DX.
+        if self.count <= self.period || self.smoothed_tr <= 0.0 {
+            return Feature::not_ready();
+        }
+
+        let plus_di = 100.0 * self.smoothed_plus_dm / self.smoothed_tr;
+        let minus_di = 100.0 * self.smoothed_minus_dm / self.smoothed_tr;
+        let di_sum = plus_di + minus_di;
+        let dx = if di_sum > 0.0 {
+            100.0 * (plus_di - minus_di).abs() / di_sum
+        } else {
+            0.0
+        };
+
+        // Initial ADX = simple average of first `period` DX values, then
+        // Wilder-smoothed thereafter.
+        if self.dx_samples < self.period {
+            self.adx = (self.adx * self.dx_samples as f64 + dx) / (self.dx_samples + 1) as f64;
+            self.dx_samples += 1;
+        } else {
+            self.adx = (self.adx * (p - 1.0) + dx) / p;
+        }
+
+        if self.dx_samples >= self.period {
+            Feature::ready(self.adx)
+        } else {
+            Feature::not_ready()
+        }
+    }
+
+    fn reset(&mut self) {
+        self.smoothed_plus_dm = 0.0;
+        self.smoothed_minus_dm = 0.0;
+        self.smoothed_tr = 0.0;
+        self.adx = 0.0;
+        self.prev_high = 0.0;
+        self.prev_low = 0.0;
+        self.prev_close = 0.0;
+        self.count = 0;
+        self.dx_samples = 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hurst Exponent (rolling rescaled-range)
+// ---------------------------------------------------------------------------
+
+/// Rolling Hurst exponent estimated via the rescaled-range (R/S) method.
+///
+/// Interpretation:
+/// - `H ≈ 0.5`: random walk (Brownian motion)
+/// - `H > 0.5`: persistent / trending
+/// - `H < 0.5`: anti-persistent / mean-reverting
+///
+/// This is an *online* estimator: it keeps a rolling window of the last
+/// `window` log-returns and recomputes R/S over a small set of subwindow
+/// sizes whenever a new bar arrives. Cost is `O(window)` per update.
+pub struct Hurst {
+    name: String,
+    window: usize,
+    log_returns: std::collections::VecDeque<f64>,
+    prev_close: f64,
+    primed: bool,
+}
+
+impl Hurst {
+    /// Create a Hurst estimator over a rolling window of returns
+    /// (typical: 100–256).
+    pub fn new(name: impl Into<String>, window: usize) -> Self {
+        assert!(window >= 16, "Hurst window must be >= 16 for a stable R/S fit");
+        Self {
+            name: name.into(),
+            window,
+            log_returns: std::collections::VecDeque::with_capacity(window),
+            prev_close: 0.0,
+            primed: false,
+        }
+    }
+
+    /// Compute the Hurst exponent from the current rolling window.
+    ///
+    /// Uses subwindow sizes that are powers-of-two-like divisors of the
+    /// window length. Returns `None` if not yet primed.
+    pub fn current(&self) -> Option<f64> {
+        if self.log_returns.len() < self.window {
+            return None;
+        }
+        let series: Vec<f64> = self.log_returns.iter().copied().collect();
+        rescaled_range_hurst(&series)
+    }
+}
+
+impl Indicator for Hurst {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn update(&mut self, bar: &Bar) -> Feature {
+        let close = bar.close.value();
+        if !self.primed {
+            self.prev_close = close;
+            self.primed = true;
+            return Feature::not_ready();
+        }
+        let lr = if self.prev_close > 0.0 && close > 0.0 {
+            (close / self.prev_close).ln()
+        } else {
+            0.0
+        };
+        self.prev_close = close;
+        if self.log_returns.len() == self.window {
+            self.log_returns.pop_front();
+        }
+        self.log_returns.push_back(lr);
+        match self.current() {
+            Some(h) => Feature::ready(h),
+            None => Feature::not_ready(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.log_returns.clear();
+        self.prev_close = 0.0;
+        self.primed = false;
+    }
+}
+
+/// Rescaled-range (R/S) estimator of the Hurst exponent.
+///
+/// For a series of length `n`, computes R/S at several subwindow sizes
+/// `k ∈ {n, n/2, n/4, n/8, ...}` (down to a minimum of 8) and fits
+/// `log(R/S) = H * log(k) + c` by least squares. Returns the slope `H`.
+pub fn rescaled_range_hurst(series: &[f64]) -> Option<f64> {
+    let n = series.len();
+    if n < 16 {
+        return None;
+    }
+    let mut log_k: Vec<f64> = Vec::new();
+    let mut log_rs: Vec<f64> = Vec::new();
+
+    let mut k = n;
+    while k >= 8 {
+        // Number of non-overlapping subwindows of length k.
+        let num = n / k;
+        if num == 0 {
+            break;
+        }
+        let mut rs_values = Vec::with_capacity(num);
+        for i in 0..num {
+            let start = i * k;
+            let sub = &series[start..start + k];
+            let mean = sub.iter().sum::<f64>() / k as f64;
+            // Cumulative deviations.
+            let mut cumdev = 0.0;
+            let mut max_cd = f64::NEG_INFINITY;
+            let mut min_cd = f64::INFINITY;
+            for &x in sub {
+                cumdev += x - mean;
+                if cumdev > max_cd {
+                    max_cd = cumdev;
+                }
+                if cumdev < min_cd {
+                    min_cd = cumdev;
+                }
+            }
+            let r = max_cd - min_cd;
+            // Standard deviation (population).
+            let var = sub.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / k as f64;
+            let s = var.sqrt();
+            if s > 1e-12 && r > 0.0 {
+                rs_values.push(r / s);
+            }
+        }
+        if !rs_values.is_empty() {
+            let avg_rs = rs_values.iter().sum::<f64>() / rs_values.len() as f64;
+            if avg_rs > 0.0 {
+                log_k.push((k as f64).ln());
+                log_rs.push(avg_rs.ln());
+            }
+        }
+        k /= 2;
+    }
+
+    if log_k.len() < 3 {
+        return None;
+    }
+
+    // Least-squares slope of log(R/S) vs log(k).
+    let m: f64 = log_k.iter().sum::<f64>() / log_k.len() as f64;
+    let r_mean: f64 = log_rs.iter().sum::<f64>() / log_rs.len() as f64;
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for i in 0..log_k.len() {
+        let dk = log_k[i] - m;
+        num += dk * (log_rs[i] - r_mean);
+        den += dk * dk;
+    }
+    if den.abs() < 1e-15 {
+        return None;
+    }
+    Some(num / den)
+}
+
+// ---------------------------------------------------------------------------
 // FeatureSet: aggregate multiple indicators
 // ---------------------------------------------------------------------------
 
@@ -745,6 +1082,86 @@ mod tests {
             // typical = (103+99+101)/3 = 101.0
             assert!((f.value - 101.0).abs() < 1e-10);
         }
+    }
+
+    #[test]
+    fn adx_strong_trend_high_value() {
+        let mut adx = Adx::new("adx_14", 14);
+        // Monotonically rising series → strong uptrend → ADX should be high.
+        let mut last_ready_adx = 0.0;
+        for i in 0..200 {
+            let base = 100.0 + i as f64 * 0.5;
+            let b = bar_at(base, base + 0.5, base - 0.1, 100);
+            let f = adx.update(&b);
+            if f.ready {
+                assert!(f.value >= 0.0 && f.value <= 100.0);
+                last_ready_adx = f.value;
+            }
+        }
+        assert!(
+            last_ready_adx > 25.0,
+            "ADX should be > 25 for strong trend, got {}",
+            last_ready_adx
+        );
+    }
+
+    #[test]
+    fn adx_chop_low_value() {
+        let mut adx = Adx::new("adx_14", 14);
+        // Mean-reverting series → weak trend → ADX should be low.
+        let mut last_ready_adx = 100.0;
+        for i in 0..400 {
+            let base = 100.0 + ((i as f64 * 0.3).sin() * 0.5);
+            let b = bar_at(base, base + 0.05, base - 0.05, 100);
+            let f = adx.update(&b);
+            if f.ready {
+                last_ready_adx = f.value;
+            }
+        }
+        assert!(
+            last_ready_adx < 30.0,
+            "ADX should be relatively low for chop, got {}",
+            last_ready_adx
+        );
+    }
+
+    #[test]
+    fn hurst_random_walk_near_half() {
+        // Pure random walk: H should be ~0.5 (within tolerance for short series).
+        use std::f64::consts::PI;
+        let series: Vec<f64> = (0..256)
+            .map(|i| {
+                // Pseudo-random returns from a deterministic seed.
+                let x = (i as f64 * 12.9898 + 78.233).sin();
+                let frac = (x * 43758.5453).rem_euclid(1.0);
+                (frac - 0.5) * 0.02 // ~symmetric around 0
+            })
+            .collect();
+        let h = rescaled_range_hurst(&series).expect("should fit");
+        // R/S has finite-sample bias above 0.5; tolerate a generous band.
+        assert!(h > 0.3 && h < 0.85, "H out of range for random walk: {}", h);
+        let _ = PI; // silence unused if reorganized
+    }
+
+    #[test]
+    fn hurst_persistent_above_half() {
+        // AR(1) with strong positive autocorrelation phi = 0.95 generates a
+        // persistent series whose R/S exponent should be well above 0.5.
+        let mut x = 0.0_f64;
+        let mut series = Vec::with_capacity(512);
+        for i in 0..512 {
+            // Deterministic pseudo-noise.
+            let n = (i as f64 * 12.9898 + 78.233).sin();
+            let noise = ((n * 43758.5453).rem_euclid(1.0) - 0.5) * 0.02;
+            x = 0.95 * x + noise;
+            series.push(x);
+        }
+        let h = rescaled_range_hurst(&series).expect("R/S should fit");
+        assert!(
+            h > 0.55,
+            "AR(1, phi=0.95) should yield H > 0.55, got {}",
+            h
+        );
     }
 
     #[test]

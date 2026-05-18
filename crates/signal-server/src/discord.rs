@@ -102,7 +102,7 @@ fn contract_info(symbol: &str) -> ContractInfo {
 /// Discord embed color codes.
 const COLOR_LONG_ENTRY: u32 = 0x00C853;   // Green
 const COLOR_SHORT_ENTRY: u32 = 0xFF1744;  // Red
-const COLOR_EXIT: u32 = 0x2979FF;         // Blue
+const COLOR_EXIT: u32 = 0x8c6aab;         // Purple
 const COLOR_PROFIT: u32 = 0x00E676;       // Light green
 const COLOR_LOSS: u32 = 0xFF5252;         // Light red
 

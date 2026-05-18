@@ -9,6 +9,7 @@ use core_types::{InstrumentMeta, Ts};
 use execution_sim::SlippageModel;
 use market_data::SyntheticBarSource;
 use prop_rules::{PropRules, PropRulesConfig};
+use serde_json;
 use strategy_api::MaCross;
 
 fn run(seed: u64) -> backtester::BacktestReport {
@@ -29,7 +30,7 @@ fn run(seed: u64) -> backtester::BacktestReport {
 
     let bt = Backtester::new(
         BacktestConfig {
-            instrument: meta,
+            instruments: vec![meta],
             starting_cash: 50_000.0,
             slippage: SlippageModel::default(),
         },

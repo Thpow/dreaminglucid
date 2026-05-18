@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SleepingLucid® Trading & Backtesting Enterprise Portal v9.1</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="sleepinglucid-container">
+        <!-- SleepingLucid 2007 Header Bar -->
+        <header class="sleepinglucid-header">
+            <div class="header-left">
+                <span class="sleepinglucid-logo">SleepingLucid<sup>®</sup> Enterprise Intelligence</span>
+                <span class="sleepinglucid-title">// Quantitative Trading & Strategy Optimization Platform v9.1 (5s Bar Resolution)</span>
+            </div>
+            <div class="header-right">
+                <span class="system-status">● 5s Live Feed active</span>
+                <span id="clock" class="sleepinglucid-clock">2026-05-18 00:00:00</span>
+            </div>
+        </header>
+
+        <!-- SleepingLucid Beveled Tabs Row -->
+        <nav class="sleepinglucid-tabs-nav">
+            <div class="tab-item active" onclick="switchTab('terminal')">
+                <span class="tab-label">📁 Platform Terminal</span>
+                <button class="help-btn" onclick="showHelp('terminal', event)">?</button>
+            </div>
+            <div class="tab-item" onclick="switchTab('free-backtest')">
+                <span class="tab-label">📊 Free Backtester</span>
+                <button class="help-btn" onclick="showHelp('free-backtest', event)">?</button>
+            </div>
+            <div class="tab-item" onclick="switchTab('paid-backtest')">
+                <span class="tab-label">💼 Paid Backtester</span>
+                <button class="help-btn" onclick="showHelp('paid-backtest', event)">?</button>
+            </div>
+            <div class="tab-item" onclick="switchTab('live-execution')">
+                <span class="tab-label">⚡ Live Execution Gateway</span>
+                <button class="help-btn" onclick="showHelp('live-execution', event)">?</button>
+            </div>
+        </nav>
+
+        <!-- SleepingLucid Main Workspace Content -->
+        <main class="sleepinglucid-workspace">
+            
+            <!-- Pane 1: Platform Terminal (Live WS Dashboard) -->
+            <div id="pane-terminal" class="tab-pane active">
+                <div class="sleepinglucid-layout-terminal">
+                    <!-- Left Column: Metrics & Controls -->
+                    <div class="sleepinglucid-panel left-panel">
+                        <div class="sleepinglucid-panel-title">SleepingLucid Account Telemetry</div>
+                        <div class="sleepinglucid-panel-body">
+                            <table class="sleepinglucid-table">
+                                <tbody>
+                                    <tr>
+                                        <td class="cell-label">Broker Mode:</td>
+                                        <td class="cell-val"><span id="mode-badge" class="badge-paper">PAPER TRADING</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">PDT Constraint:</td>
+                                        <td class="cell-val"><span id="pdt-badge" class="badge-safe">PDT SAFE</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">Account Equity:</td>
+                                        <td class="cell-val highlight-green" id="equity-val">$50,000.00</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">Cash Balance:</td>
+                                        <td class="cell-val" id="cash-val">$50,000.00</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">Realized P&L:</td>
+                                        <td class="cell-val" id="realized-val">$0.00</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">Max Drawdown:</td>
+                                        <td class="cell-val highlight-red" id="drawdown-val">$0.00</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                            
+                            <div class="sleepinglucid-panel-title" style="margin-top: 15px;">Pre-Trade Risk Limits</div>
+                            <table class="sleepinglucid-table" style="margin-top: 5px;">
+                                <tbody>
+                                    <tr>
+                                        <td class="cell-label">Max Order Qty:</td>
+                                        <td class="cell-val highlight-amber">2 Contracts</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="cell-label">Max Pos Size:</td>
+                                        <td class="cell-val highlight-amber">5 Contracts</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                            <button id="flat-btn" class="sleepinglucid-btn sleepinglucid-btn-red" style="margin-top: 15px; width: 100%;">F1 // EMERGENCY FLATTEN ALL</button>
+                        </div>
+                    </div>
+
+                    <!-- Center Column: Market Visualizer Chart -->
+                    <div class="sleepinglucid-panel center-panel">
+                        <div class="sleepinglucid-panel-title">Realtime Market Visualizer // 5s consolidated bars & volume profile</div>
+                        <div class="sleepinglucid-panel-body chart-container" style="padding: 0;">
+                            <canvas id="chart-canvas"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Limit Order Book & Recent Trades -->
+                    <div class="sleepinglucid-panel right-panel">
+                        <div class="sleepinglucid-panel-title">Limit Order Book (LOB) Depth</div>
+                        <div class="sleepinglucid-panel-body" style="padding: 0; display: flex; flex-direction: column;">
+                            <table class="sleepinglucid-table lob-table">
+                                <thead>
+                                    <tr>
+                                        <th>PRICE</th>
+                                        <th>SIZE</th>
+                                        <th>IMBALANCE</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="lob-container">
+                                    <!-- Populated by WebSocket -->
+                                </tbody>
+                            </table>
+
+                            <div class="sleepinglucid-panel-title" style="border-top: 1px solid #c0c0c0;">Recent Execution Logs</div>
+                            <div id="trades-list" class="trades-log-container">
+                                <div class="trade-row"><span class="time">19:50:30</span> <span class="buy">BUY</span> 1 @ 7470.00</div>
+                                <div class="trade-row"><span class="time">19:50:31</span> <span class="sell">SELL</span> 2 @ 7469.75</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane 2: Free Backtester Module (Self-Contained Analytical Workstation) -->
+            <div id="pane-free-backtest" class="tab-pane">
+                <div class="sleepinglucid-layout-backtest">
+                    <!-- Left Settings Block -->
+                    <div class="sleepinglucid-panel settings-panel">
+                        <div class="sleepinglucid-panel-title">Backtest Configuration Parameters</div>
+                        <div class="sleepinglucid-panel-body">
+                            <form id="backtest-form" onsubmit="runFreeBacktest(event)">
+                                <div class="form-row">
+                                    <label for="symbol-input">CME Symbol / Ticker:</label>
+                                    <select id="symbol-input">
+                                        <option value="es_futures_20250509.csv">ES (E-mini S&P 500) - Local CSV</option>
+                                        <option value="ES=F">ES=F (Yahoo Finance)</option>
+                                        <option value="NQ=F">NQ=F (E-mini NASDAQ-100)</option>
+                                        <option value="CL=F">CL=F (Crude Oil)</option>
+                                        <option value="GC=F">GC=F (Gold)</option>
+                                        <option value="YM=F">YM=F (E-mini Dow)</option>
+                                        <option value="RTY=F">RTY=F (E-mini Russell 2000)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="start-date-input">Start Date:</label>
+                                    <input type="date" id="start-date-input" value="2026-05-01">
+                                </div>
+                                <div class="form-row">
+                                    <label for="end-date-input">End Date:</label>
+                                    <input type="date" id="end-date-input" value="2026-05-18">
+                                </div>
+                                <div class="form-row">
+                                    <label for="strategy-select">Trading Strategy Model:</label>
+                                    <select id="strategy-select" disabled>
+                                        <option value="multi-strategy-consensus">Multi-Strategy Consensus (Joint Gated)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="confidence-threshold-input">Consensus Threshold:</label>
+                                    <div style="display: flex; align-items: center; width: 100%;">
+                                        <input type="range" id="confidence-threshold-input" min="40" max="100" value="60" style="flex: 1;" oninput="document.getElementById('conf-val').innerText = this.value + '%'">
+                                        <span id="conf-val" style="font-size: 11px; font-weight: bold; margin-left: 5px; color: var(--sleepinglucid-purple); width: 35px; text-align: right;">60%</span>
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <label for="source-select">Volume Profile Source:</label>
+                                    <select id="source-select">
+                                        <option value="local-vp">Calculated Locally (Free volume-profile Engine)</option>
+                                        <option value="yahoo">Yahoo Finance HTTP API (Uniform Bar Splicer)</option>
+                                        <option value="alpaca">Alpaca Market Data (Standard Bar profile)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="vpgate-select">Volume Profile Gating Filter:</label>
+                                    <select id="vpgate-select">
+                                        <option value="none">None (No Volume Gating)</option>
+                                        <option value="vah-val">Value Area Only (In-Value Reversals)</option>
+                                        <option value="lvn">Low Volume Nodes Only (Breakout Accelerations)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="cash-input">Starting Capital ($):</label>
+                                    <input type="number" id="cash-input" value="50000" min="1000">
+                                </div>
+                                <div class="form-row">
+                                    <label for="qty-input">Trade Sizing (Qty):</label>
+                                    <input type="number" id="qty-input" value="1" min="1">
+                                </div>
+                                <div class="form-row">
+                                    <label for="fast-input">Fast MA / Lookback window:</label>
+                                    <input type="number" id="fast-input" value="10" min="2">
+                                </div>
+                                <div class="form-row">
+                                    <label for="slow-input">Slow MA / Envelope window:</label>
+                                    <input type="number" id="slow-input" value="30" min="5">
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="vp-check" checked>
+                                    <label for="vp-check">Enable Session Volume Profile</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="regime-check" checked>
+                                    <label for="regime-check">Gate on Trend/Volatility Regime</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="sweep-check">
+                                    <label for="sweep-check">Execute Grid Param Sweep</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="mc-check">
+                                    <label for="mc-check">Execute Monte Carlo (1k runs)</label>
+                                </div>
+                                <button type="submit" class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Run Analytical Model</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Right Analytical Results Block -->
+                    <div class="sleepinglucid-panel results-panel">
+                        <div class="sleepinglucid-panel-title">Statistical Analytical Outputs // The SleepingLucid System</div>
+                        <div class="sleepinglucid-panel-body results-body" id="backtest-results-output">
+                            <div class="sleepinglucid-empty-results">
+                                <div style="font-size: 16px; font-weight: bold; color: var(--sleepinglucid-purple);">No Model Executed</div>
+                                <div style="margin-top: 5px; color: #666;">Set configurations on the left and click "Run Analytical Model" to execute the quantitative strategy and render statistical reports.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane 3: Paid Backtester Settings -->
+            <div id="pane-paid-backtest" class="tab-pane">
+                <div class="sleepinglucid-panel" style="height: 100%;">
+                    <div class="sleepinglucid-panel-title">Premium Tick-Level LOB Microstructure Optimization (Paid Only Strategies)</div>
+                    <div class="sleepinglucid-panel-body">
+                        <div class="premium-badge">🔒 Institutional Membership & Databento Premium Credentials Required</div>
+                        <div class="form-container" style="margin-top: 15px; display: grid; grid-template-columns: 1fr 1fr; gap: 15px; max-width: 900px;">
+                            <div>
+                                <div class="form-row">
+                                    <label>Databento API Key Credentials:</label>
+                                    <input type="password" value="****************************************" disabled>
+                                </div>
+                                <div class="form-row">
+                                    <label>MBP Level Optimization Depth:</label>
+                                    <select disabled>
+                                        <option>MBP-10 (Full Depth 10 Levels)</option>
+                                        <option>MBO (Tick-level Queue Reconstruction)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label>Almgren-Chriss Slippage Impact Coefficient (γ):</label>
+                                    <input type="text" value="1.45e-6" disabled>
+                                </div>
+                                <div class="form-row">
+                                    <label>Stress Shock Scenarios Selection:</label>
+                                    <select disabled>
+                                        <option>COVID-19 High Volatility (March 2020)</option>
+                                        <option>Lehman Liquidity Crisis (September 2008)</option>
+                                        <option>Federal Reserve Intermeeting Rate Hikes</option>
+                                        <option>2010 Flash Crash Replay</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="form-row">
+                                    <label>Paid Strategy Model:</label>
+                                    <select disabled>
+                                        <option>Avellaneda-Stoikov High Frequency Market Making</option>
+                                        <option>VPIN (Volume Toxicity) Liquidity Provision Arbitrage</option>
+                                        <option>CVD (Cumulative Volume Delta) Orderflow divergence</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label>VPIN Volume Bucket Size (V):</label>
+                                    <input type="number" value="10000" disabled>
+                                </div>
+                                <div class="form-row">
+                                    <label>VPIN Toxicity Threshold (α):</label>
+                                    <input type="number" value="0.85" step="0.05" disabled>
+                                </div>
+                                <div class="form-row">
+                                    <label>Avellaneda-Stoikov Risk Aversion (γ_risk):</label>
+                                    <input type="number" value="0.1" step="0.05" disabled>
+                                </div>
+                                <div class="form-row">
+                                    <label>Asset Allocations / Sizing Sieve:</label>
+                                    <select disabled>
+                                        <option>Half-Kelly Sizing Vector</option>
+                                        <option>Full Kelly Leveraged Bounds</option>
+                                        <option>Static Risk Parity</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                        <button class="sleepinglucid-btn sleepinglucid-btn-gray" style="margin-top: 15px; width: 100%; cursor: not-allowed;" disabled>Activate Institutional Engine</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane 4: Live Execution Gateway -->
+            <div id="pane-live-execution" class="tab-pane">
+                <div class="sleepinglucid-panel" style="height: 100%;">
+                    <div class="sleepinglucid-panel-title">Interactive Brokers Gateway Management & Live Execution Strategies</div>
+                    <div class="sleepinglucid-panel-body">
+                        <div class="gateway-layout" style="display: grid; grid-template-columns: 380px 1fr; gap: 15px;">
+                            <div class="gateway-settings">
+                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">IB API Settings & Live Execution Strategies</div>
+                                <div class="form-row">
+                                    <label>TWS / IB Gateway Port:</label>
+                                    <input type="number" value="7496">
+                                </div>
+                                <div class="form-row">
+                                    <label>API Client ID Sieve:</label>
+                                    <input type="number" value="1">
+                                </div>
+                                <div class="form-row">
+                                    <label>Live Slicing Execution Strategy:</label>
+                                    <select>
+                                        <option value="vwap-slice">VWAP Target Slicing Algorithm</option>
+                                        <option value="pov-pct">POV Percentage of Volume Participation</option>
+                                        <option value="twap-slice">TWAP Time-Sliced Algorithm</option>
+                                        <option value="limit-ladder">Passive Limit Order Book Laddering</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label>POV Volume Participation Cap (%):</label>
+                                    <input type="number" value="5" min="1" max="30">
+                                </div>
+                                <div class="form-row">
+                                    <label>Pre-Trade Daily Loss Firewall Ceiling ($):</label>
+                                    <input type="number" value="2500" min="500">
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" checked>
+                                    <label>Active OCO Bracket Orders protection</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" checked>
+                                    <label>Enable Fat-Finger Circuit Breakers</label>
+                                </div>
+                                <button class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Connect Live IB Bridge</button>
+                            </div>
+                            <div class="gateway-status">
+                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">Gateway Diagnostic Logs</div>
+                                <div class="ib-connection-log" style="background: #ffffff; border: 1px solid #a0a0a0; padding: 10px; font-family: 'Courier New', monospace; font-size: 11px; height: 300px; overflow-y: auto;">
+                                    <div>[INFO] 00:00:01 OMS persistent database initialised (sqlite://persistent_log.db).</div>
+                                    <div>[INFO] 00:00:02 Risk Firewall checks initialized. 100% rules active.</div>
+                                    <div>[INFO] 00:00:03 Strategy registered: VWAP Target Slicing Algorithm [5s bar intervals].</div>
+                                    <div>[WARN] 00:00:03 IB Gateway API connection attempt timed out on port 7496.</div>
+                                    <div>[INFO] 00:00:03 Falling back to simulated Paper Broker interface.</div>
+                                    <div>[INFO] 00:00:04 Ready for live 5s bar telemetry or local websocket client.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- SleepingLucid Help Modal (Data Sources & Strategy Guide) -->
+    <div id="help-modal" class="sleepinglucid-modal">
+        <div class="sleepinglucid-modal-content">
+            <div class="sleepinglucid-modal-header">
+                <span class="sleepinglucid-modal-title" id="help-title">Data Source & Strategy Guide</span>
+                <span class="sleepinglucid-modal-close" onclick="closeHelp()">&times;</span>
+            </div>
+            <div class="sleepinglucid-modal-body" id="help-body">
+                <!-- Loaded dynamically -->
+            </div>
+            <div class="sleepinglucid-modal-footer">
+                <button class="sleepinglucid-btn sleepinglucid-btn-gray" onclick="closeHelp()">Close Guide</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

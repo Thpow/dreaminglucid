@@ -1,0 +1,15 @@
+[package]
+name = "order-book"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+core-types    = { workspace = true }
+event-model   = { workspace = true }
+databento     = { workspace = true }
+serde         = { workspace = true }
+ordered-float = { workspace = true }

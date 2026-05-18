@@ -205,6 +205,10 @@ pub struct CpcvResult {
     pub mean_oos_sharpe: f64,
     /// Median OOS Sharpe.
     pub median_oos_sharpe: f64,
+    /// Parameter stability score (0-1, higher is more stable).
+    pub stability_score: f64,
+    /// Standard deviation of OOS Sharpes across splits.
+    pub sharpe_std: f64,
 }
 
 impl CpcvResult {
@@ -227,13 +231,91 @@ impl CpcvResult {
                 sorted[sorted.len() / 2]
             }
         };
+
+        // Compute standard deviation.
+        let variance = if oos_sharpes.is_empty() {
+            0.0
+        } else {
+            oos_sharpes
+                .iter()
+                .map(|&x| (x - mean).powi(2))
+                .sum::<f64>()
+                / oos_sharpes.len() as f64
+        };
+        let sharpe_std = variance.sqrt();
+
+        // Compute stability score: 1 - (std_dev / mean), normalized to 0-1.
+        // A stable parameter set has low coefficient of variation.
+        let stability_score = if mean.abs() < 1e-9 {
+            0.0
+        } else {
+            let cv = sharpe_std / mean.abs();
+            (1.0 - cv.min(1.0)).max(0.0)
+        };
+
         Self {
             config,
             splits,
             oos_sharpes,
             mean_oos_sharpe: mean,
             median_oos_sharpe: median,
+            stability_score,
+            sharpe_std,
         }
+    }
+
+    /// Compute parameter stability score for a given metric across splits.
+    ///
+    /// Returns a score between 0 and 1, where 1 indicates perfect stability
+    /// (no variation across splits) and 0 indicates high instability.
+    pub fn compute_stability_score(values: &[f64]) -> f64 {
+        if values.is_empty() {
+            return 0.0;
+        }
+
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        if mean.abs() < 1e-9 {
+            return 0.0;
+        }
+
+        let variance = values
+            .iter()
+            .map(|&x| (x - mean).powi(2))
+            .sum::<f64>()
+            / values.len() as f64;
+        let std_dev = variance.sqrt();
+
+        // Coefficient of variation (CV)
+        let cv = std_dev / mean.abs();
+        (1.0 - cv.min(1.0)).max(0.0)
+    }
+
+    /// Get the best split (highest OOS Sharpe).
+    pub fn best_split(&self) -> Option<&OosSplitResult> {
+        self.splits.iter().max_by(|a, b| {
+            a.oos_sharpe
+                .partial_cmp(&b.oos_sharpe)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    }
+
+    /// Get the worst split (lowest OOS Sharpe).
+    pub fn worst_split(&self) -> Option<&OosSplitResult> {
+        self.splits.iter().min_by(|a, b| {
+            a.oos_sharpe
+                .partial_cmp(&b.oos_sharpe)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    }
+
+    /// Get the range of OOS Sharpes (max - min).
+    pub fn sharpe_range(&self) -> f64 {
+        if self.oos_sharpes.is_empty() {
+            return 0.0;
+        }
+        let max = self.oos_sharpes.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+        let min = self.oos_sharpes.iter().fold(f64::INFINITY, |a, &b| a.min(b));
+        max - min
     }
 }
 
@@ -306,5 +388,66 @@ mod tests {
         assert!(!mid_split.train.contains(&60));
         assert!(!mid_split.train.contains(&61));
         assert!(!mid_split.train.contains(&62));
+    }
+
+    #[test]
+    fn stability_score_perfect_stability() {
+        // No variation = perfect stability
+        let values = vec![1.0, 1.0, 1.0, 1.0];
+        let score = CpcvResult::compute_stability_score(&values);
+        assert!((score - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stability_score_high_instability() {
+        // High variation relative to mean
+        let values = vec![0.0, 10.0, 0.0, 10.0];
+        let score = CpcvResult::compute_stability_score(&values);
+        assert!(score < 0.5); // Should be low due to high CV
+    }
+
+    #[test]
+    fn cpcv_result_stability_metrics() {
+        let splits = vec![
+            OosSplitResult {
+                test_fold_ids: vec![0],
+                oos_sharpe: 1.0,
+                oos_total_return: 0.1,
+                train_bars: 100,
+                test_bars: 20,
+                embargo_bars: 5,
+            },
+            OosSplitResult {
+                test_fold_ids: vec![1],
+                oos_sharpe: 1.2,
+                oos_total_return: 0.12,
+                train_bars: 100,
+                test_bars: 20,
+                embargo_bars: 5,
+            },
+            OosSplitResult {
+                test_fold_ids: vec![2],
+                oos_sharpe: 0.9,
+                oos_total_return: 0.09,
+                train_bars: 100,
+                test_bars: 20,
+                embargo_bars: 5,
+            },
+        ];
+
+        let cfg = PurgedKFoldConfig::default();
+        let result = CpcvResult::from_splits(cfg, splits);
+
+        // Stability score should be computed
+        assert!(result.stability_score >= 0.0 && result.stability_score <= 1.0);
+        // Standard deviation should be computed
+        assert!(result.sharpe_std >= 0.0);
+        // Best and worst splits should be identifiable
+        assert!(result.best_split().is_some());
+        assert!(result.worst_split().is_some());
+        assert_eq!(result.best_split().unwrap().oos_sharpe, 1.2);
+        assert_eq!(result.worst_split().unwrap().oos_sharpe, 0.9);
+        // Range should be correct
+        assert!((result.sharpe_range() - 0.3).abs() < 1e-9);
     }
 }

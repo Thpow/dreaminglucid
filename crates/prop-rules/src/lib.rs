@@ -99,6 +99,7 @@ impl PropRulesConfig {
 }
 
 /// Prop-firm constraint engine.
+#[derive(Debug, Clone)]
 pub struct PropRules {
     cfg: PropRulesConfig,
     /// Equity at the start of the current trading day.

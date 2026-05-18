@@ -252,6 +252,345 @@ pub fn calmar(annualized_ret: f64, max_dd: f64) -> f64 {
     annualized_ret / max_dd
 }
 
+// ---------------------------------------------------------------------------
+// Trade-level analytics
+// ---------------------------------------------------------------------------
+
+/// One closed trade (round-trip: entry → exit).
+///
+/// `mfe` (maximum favorable excursion) is the largest unrealized profit
+/// reached during the trade; `mae` (maximum adverse excursion) is the
+/// largest unrealized loss. Both are stored as positive numbers in the
+/// trade's PnL units.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClosedTrade {
+    /// Entry timestamp (nanoseconds since epoch).
+    pub entry_ts_ns: i64,
+    /// Exit timestamp.
+    pub exit_ts_ns: i64,
+    /// Symbol traded.
+    pub symbol: String,
+    /// `+1` for long, `-1` for short.
+    pub side_sign: i8,
+    /// Quantity traded.
+    pub qty: i64,
+    /// Average entry price.
+    pub entry_price: f64,
+    /// Average exit price.
+    pub exit_price: f64,
+    /// Realized PnL in account currency.
+    pub pnl: f64,
+    /// Maximum favorable excursion (>= 0).
+    pub mfe: f64,
+    /// Maximum adverse excursion (>= 0).
+    pub mae: f64,
+    /// Bars held.
+    pub bars_held: u32,
+}
+
+/// Aggregate trade-level statistics.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradeStats {
+    /// Number of closed trades.
+    pub n: usize,
+    /// Number of winning trades.
+    pub wins: usize,
+    /// Number of losing trades.
+    pub losses: usize,
+    /// Win rate (wins / n).
+    pub win_rate: f64,
+    /// Average winner PnL.
+    pub avg_win: f64,
+    /// Average loser PnL.
+    pub avg_loss: f64,
+    /// Largest winner.
+    pub largest_win: f64,
+    /// Largest loser.
+    pub largest_loss: f64,
+    /// Profit factor (gross profit / gross loss).
+    pub profit_factor: f64,
+    /// Expectancy per trade (mean trade PnL).
+    pub expectancy: f64,
+    /// Reward-to-risk ratio (|avg_win| / |avg_loss|).
+    pub reward_risk: f64,
+    /// Maximum consecutive winning streak.
+    pub max_win_streak: u32,
+    /// Maximum consecutive losing streak.
+    pub max_loss_streak: u32,
+    /// Average MFE across all trades.
+    pub avg_mfe: f64,
+    /// Average MAE across all trades.
+    pub avg_mae: f64,
+    /// Average bars held per trade.
+    pub avg_bars_held: f64,
+}
+
+impl TradeStats {
+    /// Build trade statistics from a slice of closed trades.
+    pub fn from_trades(trades: &[ClosedTrade]) -> Self {
+        if trades.is_empty() {
+            return Self {
+                n: 0,
+                wins: 0,
+                losses: 0,
+                win_rate: 0.0,
+                avg_win: 0.0,
+                avg_loss: 0.0,
+                largest_win: 0.0,
+                largest_loss: 0.0,
+                profit_factor: 0.0,
+                expectancy: 0.0,
+                reward_risk: 0.0,
+                max_win_streak: 0,
+                max_loss_streak: 0,
+                avg_mfe: 0.0,
+                avg_mae: 0.0,
+                avg_bars_held: 0.0,
+            };
+        }
+        let n = trades.len();
+        let mut wins = 0usize;
+        let mut losses = 0usize;
+        let mut gross_profit = 0.0f64;
+        let mut gross_loss = 0.0f64;
+        let mut largest_win = f64::NEG_INFINITY;
+        let mut largest_loss = f64::INFINITY;
+        let mut sum_pnl = 0.0f64;
+        let mut sum_mfe = 0.0f64;
+        let mut sum_mae = 0.0f64;
+        let mut sum_bars = 0u64;
+        let mut cur_w_streak = 0u32;
+        let mut cur_l_streak = 0u32;
+        let mut max_w_streak = 0u32;
+        let mut max_l_streak = 0u32;
+
+        for t in trades {
+            sum_pnl += t.pnl;
+            sum_mfe += t.mfe;
+            sum_mae += t.mae;
+            sum_bars += t.bars_held as u64;
+            if t.pnl > largest_win {
+                largest_win = t.pnl;
+            }
+            if t.pnl < largest_loss {
+                largest_loss = t.pnl;
+            }
+            if t.pnl > 0.0 {
+                wins += 1;
+                gross_profit += t.pnl;
+                cur_w_streak += 1;
+                cur_l_streak = 0;
+                if cur_w_streak > max_w_streak {
+                    max_w_streak = cur_w_streak;
+                }
+            } else if t.pnl < 0.0 {
+                losses += 1;
+                gross_loss += -t.pnl;
+                cur_l_streak += 1;
+                cur_w_streak = 0;
+                if cur_l_streak > max_l_streak {
+                    max_l_streak = cur_l_streak;
+                }
+            } else {
+                // Break-even trade resets both streaks.
+                cur_w_streak = 0;
+                cur_l_streak = 0;
+            }
+        }
+
+        if largest_win == f64::NEG_INFINITY {
+            largest_win = 0.0;
+        }
+        if largest_loss == f64::INFINITY {
+            largest_loss = 0.0;
+        }
+        let avg_win = if wins > 0 { gross_profit / wins as f64 } else { 0.0 };
+        let avg_loss = if losses > 0 {
+            -gross_loss / losses as f64
+        } else {
+            0.0
+        };
+        let profit_factor = if gross_loss > 1e-12 {
+            gross_profit / gross_loss
+        } else if gross_profit > 0.0 {
+            f64::INFINITY
+        } else {
+            0.0
+        };
+        let expectancy = sum_pnl / n as f64;
+        let reward_risk = if avg_loss.abs() > 1e-12 {
+            avg_win.abs() / avg_loss.abs()
+        } else {
+            0.0
+        };
+        Self {
+            n,
+            wins,
+            losses,
+            win_rate: wins as f64 / n as f64,
+            avg_win,
+            avg_loss,
+            largest_win,
+            largest_loss,
+            profit_factor,
+            expectancy,
+            reward_risk,
+            max_win_streak: max_w_streak,
+            max_loss_streak: max_l_streak,
+            avg_mfe: sum_mfe / n as f64,
+            avg_mae: sum_mae / n as f64,
+            avg_bars_held: sum_bars as f64 / n as f64,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawdown analytics
+// ---------------------------------------------------------------------------
+
+/// Ulcer Index: RMS of percentage drawdowns from running peaks.
+///
+/// Lower = smoother equity curve. Useful as a risk-adjusted denominator
+/// (Martin Ratio = annualized return / Ulcer Index).
+pub fn ulcer_index(equity: &[f64]) -> f64 {
+    if equity.len() < 2 {
+        return 0.0;
+    }
+    let mut peak = f64::NEG_INFINITY;
+    let mut sum_sq = 0.0_f64;
+    for &eq in equity {
+        if eq > peak {
+            peak = eq;
+        }
+        if peak > 0.0 {
+            let dd_pct = ((peak - eq) / peak) * 100.0;
+            sum_sq += dd_pct * dd_pct;
+        }
+    }
+    (sum_sq / equity.len() as f64).sqrt()
+}
+
+/// Maximum drawdown duration (in bars): the longest stretch during which
+/// the equity curve was below its prior peak.
+pub fn max_drawdown_duration(equity: &[f64]) -> usize {
+    if equity.is_empty() {
+        return 0;
+    }
+    let mut peak = f64::NEG_INFINITY;
+    let mut current_dur = 0usize;
+    let mut max_dur = 0usize;
+    for &eq in equity {
+        if eq >= peak {
+            peak = eq;
+            current_dur = 0;
+        } else {
+            current_dur += 1;
+            if current_dur > max_dur {
+                max_dur = current_dur;
+            }
+        }
+    }
+    max_dur
+}
+
+/// Total bars during which equity was below the running peak.
+pub fn time_under_water(equity: &[f64]) -> usize {
+    let mut peak = f64::NEG_INFINITY;
+    let mut count = 0usize;
+    for &eq in equity {
+        if eq > peak {
+            peak = eq;
+        } else if eq < peak {
+            count += 1;
+        }
+    }
+    count
+}
+
+// ---------------------------------------------------------------------------
+// Distribution helpers
+// ---------------------------------------------------------------------------
+
+/// PnL distribution histogram (simple bin counts).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Histogram {
+    /// Bin edges (length = `n_bins + 1`).
+    pub edges: Vec<f64>,
+    /// Bin counts (length = `n_bins`).
+    pub counts: Vec<u64>,
+}
+
+/// Build an evenly-spaced histogram of `xs` with `n_bins` bins.
+pub fn histogram(xs: &[f64], n_bins: usize) -> Histogram {
+    if xs.is_empty() || n_bins == 0 {
+        return Histogram {
+            edges: Vec::new(),
+            counts: Vec::new(),
+        };
+    }
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for &x in xs {
+        if x < min {
+            min = x;
+        }
+        if x > max {
+            max = x;
+        }
+    }
+    if (max - min).abs() < 1e-12 {
+        // Degenerate: all values identical → put them in a single bin.
+        return Histogram {
+            edges: vec![min, min + 1.0],
+            counts: vec![xs.len() as u64],
+        };
+    }
+    let width = (max - min) / n_bins as f64;
+    let mut edges = Vec::with_capacity(n_bins + 1);
+    for i in 0..=n_bins {
+        edges.push(min + width * i as f64);
+    }
+    let mut counts = vec![0u64; n_bins];
+    for &x in xs {
+        let mut idx = ((x - min) / width).floor() as i64;
+        if idx < 0 {
+            idx = 0;
+        }
+        if idx as usize >= n_bins {
+            idx = (n_bins - 1) as i64;
+        }
+        counts[idx as usize] += 1;
+    }
+    Histogram { edges, counts }
+}
+
+/// Group trade PnLs into a 24-hour-of-day heatmap (UTC). Returns total PnL
+/// per UTC hour (0..23). For ET grouping, convert timestamps before calling.
+pub fn hourly_pnl_heatmap(trades: &[ClosedTrade]) -> [f64; 24] {
+    let mut buckets = [0.0_f64; 24];
+    const NS_PER_HOUR: i64 = 3_600_000_000_000;
+    const NS_PER_DAY: i64 = 86_400_000_000_000;
+    for t in trades {
+        let ns_of_day = t.exit_ts_ns.rem_euclid(NS_PER_DAY);
+        let hour = ((ns_of_day / NS_PER_HOUR) as usize).min(23);
+        buckets[hour] += t.pnl;
+    }
+    buckets
+}
+
+/// Rolling Sharpe over a moving window. Returns one value per bar after
+/// the window is filled (length = `returns.len() - window + 1`).
+pub fn rolling_sharpe(returns: &[f64], window: usize) -> Vec<f64> {
+    if window == 0 || returns.len() < window {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(returns.len() - window + 1);
+    for w in returns.windows(window) {
+        out.push(sharpe(w));
+    }
+    out
+}
+
 /// Build a full [`PerformanceReport`] from daily returns and the corresponding
 /// equity curve.
 ///
@@ -346,6 +685,104 @@ mod tests {
         // All positive returns -> downside dev = 0 -> sortino = 0 (guard)
         let r = vec![0.01, 0.02, 0.03, 0.01, 0.02];
         assert_eq!(sortino(&r), 0.0);
+    }
+
+    fn fake_trade(pnl: f64) -> ClosedTrade {
+        ClosedTrade {
+            entry_ts_ns: 0,
+            exit_ts_ns: 0,
+            symbol: "ES".to_string(),
+            side_sign: 1,
+            qty: 1,
+            entry_price: 100.0,
+            exit_price: 100.0 + pnl,
+            pnl,
+            mfe: pnl.max(0.0),
+            mae: (-pnl).max(0.0),
+            bars_held: 10,
+        }
+    }
+
+    #[test]
+    fn trade_stats_basic_metrics() {
+        let trades = vec![
+            fake_trade(100.0),
+            fake_trade(-50.0),
+            fake_trade(200.0),
+            fake_trade(-30.0),
+            fake_trade(150.0),
+        ];
+        let s = TradeStats::from_trades(&trades);
+        assert_eq!(s.n, 5);
+        assert_eq!(s.wins, 3);
+        assert_eq!(s.losses, 2);
+        assert!((s.win_rate - 0.6).abs() < 1e-9);
+        assert!((s.largest_win - 200.0).abs() < 1e-9);
+        assert!((s.largest_loss - (-50.0)).abs() < 1e-9);
+        // gross_profit = 450, gross_loss = 80, PF = 5.625
+        assert!((s.profit_factor - 5.625).abs() < 1e-9);
+        assert!((s.expectancy - 74.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn trade_stats_streak_detection() {
+        // W W L W L L L W
+        let trades: Vec<ClosedTrade> = [10.0, 20.0, -5.0, 30.0, -3.0, -4.0, -1.0, 50.0]
+            .iter()
+            .map(|&p| fake_trade(p))
+            .collect();
+        let s = TradeStats::from_trades(&trades);
+        assert_eq!(s.max_win_streak, 2);
+        assert_eq!(s.max_loss_streak, 3);
+    }
+
+    #[test]
+    fn trade_stats_empty_safe() {
+        let s = TradeStats::from_trades(&[]);
+        assert_eq!(s.n, 0);
+        assert_eq!(s.profit_factor, 0.0);
+    }
+
+    #[test]
+    fn ulcer_index_zero_when_only_up() {
+        let eq = vec![100.0, 101.0, 102.0, 103.0];
+        assert!(ulcer_index(&eq).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ulcer_index_positive_with_drawdown() {
+        let eq = vec![100.0, 110.0, 90.0, 100.0];
+        assert!(ulcer_index(&eq) > 0.0);
+    }
+
+    #[test]
+    fn drawdown_duration_correct() {
+        let eq = vec![100.0, 110.0, 105.0, 100.0, 95.0, 115.0];
+        // Peak at 110 idx 1; drawdown bars 2,3,4 (3 bars) before new high at idx 5.
+        assert_eq!(max_drawdown_duration(&eq), 3);
+    }
+
+    #[test]
+    fn time_under_water_counts() {
+        let eq = vec![100.0, 110.0, 105.0, 100.0, 115.0];
+        // Below peak: bars 2 and 3 → 2.
+        assert_eq!(time_under_water(&eq), 2);
+    }
+
+    #[test]
+    fn histogram_basic() {
+        let xs: Vec<f64> = (0..100).map(|i| i as f64).collect();
+        let h = histogram(&xs, 10);
+        assert_eq!(h.counts.len(), 10);
+        let total: u64 = h.counts.iter().sum();
+        assert_eq!(total, 100);
+    }
+
+    #[test]
+    fn rolling_sharpe_correct_length() {
+        let r = vec![0.01_f64; 50];
+        let rs = rolling_sharpe(&r, 20);
+        assert_eq!(rs.len(), 50 - 20 + 1);
     }
 
     #[test]
