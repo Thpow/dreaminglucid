@@ -30,9 +30,17 @@
                 <span class="tab-label">📊 Free Backtester</span>
                 <button class="help-btn" onclick="showHelp('free-backtest', event)">?</button>
             </div>
+            <div class="tab-item" onclick="switchTab('free-optimization')">
+                <span class="tab-label">🎯 Free Optimization</span>
+                <button class="help-btn" onclick="showHelp('free-optimization', event)">?</button>
+            </div>
             <div class="tab-item" onclick="switchTab('paid-backtest')">
                 <span class="tab-label">💼 Paid Backtester</span>
                 <button class="help-btn" onclick="showHelp('paid-backtest', event)">?</button>
+            </div>
+            <div class="tab-item" onclick="switchTab('paid-optimization')">
+                <span class="tab-label">🚀 Paid Optimization</span>
+                <button class="help-btn" onclick="showHelp('paid-optimization', event)">?</button>
             </div>
             <div class="tab-item" onclick="switchTab('live-execution')">
                 <span class="tab-label">⚡ Live Execution Gateway</span>
@@ -238,7 +246,75 @@
                 </div>
             </div>
 
-            <!-- Pane 3: Paid Backtester Settings -->
+            <!-- Pane 3: Free Optimization Module -->
+            <div id="pane-free-optimization" class="tab-pane">
+                <div class="sleepinglucid-layout-backtest">
+                    <!-- Left Settings Block -->
+                    <div class="sleepinglucid-panel settings-panel">
+                        <div class="sleepinglucid-panel-title">Free Optimization Configuration</div>
+                        <div class="sleepinglucid-panel-body">
+                            <form id="free-opt-form" onsubmit="runFreeOptimization(event)">
+                                <div class="form-row">
+                                    <label for="opt-symbol-input">CME Symbol / Ticker:</label>
+                                    <select id="opt-symbol-input">
+                                        <option value="es_futures_20250509.csv">ES (E-mini S&P 500) - Local CSV</option>
+                                        <option value="ES=F">ES=F (Yahoo Finance)</option>
+                                        <option value="NQ=F">NQ=F (E-mini NASDAQ-100)</option>
+                                        <option value="CL=F">CL=F (Crude Oil)</option>
+                                        <option value="GC=F">GC=F (Gold)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="opt-start-date-input">Start Date:</label>
+                                    <input type="date" id="opt-start-date-input" value="2026-05-01">
+                                </div>
+                                <div class="form-row">
+                                    <label for="opt-end-date-input">End Date:</label>
+                                    <input type="date" id="opt-end-date-input" value="2026-05-18">
+                                </div>
+                                <div class="form-row">
+                                    <label for="fast-range-input">Fast MA Range:</label>
+                                    <input type="text" id="fast-range-input" value="5-20" placeholder="e.g. 5-20">
+                                </div>
+                                <div class="form-row">
+                                    <label for="slow-range-input">Slow MA Range:</label>
+                                    <input type="text" id="slow-range-input" value="20-50" placeholder="e.g. 20-50">
+                                </div>
+                                <div class="form-row">
+                                    <label for="opt-cash-input">Starting Capital ($):</label>
+                                    <input type="number" id="opt-cash-input" value="25000" min="1000">
+                                </div>
+                                <div class="form-row">
+                                    <label for="opt-qty-input">Trade Sizing (Qty):</label>
+                                    <input type="number" id="opt-qty-input" value="1" min="1">
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="opt-vp-check" checked>
+                                    <label for="opt-vp-check">Enable Volume Profile Gating</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="opt-regime-check" checked>
+                                    <label for="opt-regime-check">Enable Regime Filter</label>
+                                </div>
+                                <button type="submit" class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Run Optimization</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Right Results Block -->
+                    <div class="sleepinglucid-panel results-panel">
+                        <div class="sleepinglucid-panel-title">Optimization Results</div>
+                        <div class="sleepinglucid-panel-body results-body" id="free-opt-results-output">
+                            <div class="sleepinglucid-empty-results">
+                                <div style="font-size: 16px; font-weight: bold; color: var(--sleepinglucid-purple);">No Optimization Run</div>
+                                <div style="margin-top: 5px; color: #666;">Configure parameters and click "Run Optimization" to find optimal strategy parameters.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane 4: Paid Backtester Settings -->
             <div id="pane-paid-backtest" class="tab-pane">
                 <div class="sleepinglucid-panel" style="height: 100%;">
                     <div class="sleepinglucid-panel-title">Premium Tick-Level LOB Microstructure Optimization (Paid Only Strategies)</div>
@@ -307,7 +383,78 @@
                 </div>
             </div>
 
-            <!-- Pane 4: Live Execution Gateway -->
+            <!-- Pane 5: Paid Optimization Module -->
+            <div id="pane-paid-optimization" class="tab-pane">
+                <div class="sleepinglucid-layout-backtest">
+                    <!-- Left Settings Block -->
+                    <div class="sleepinglucid-panel settings-panel">
+                        <div class="sleepinglucid-panel-title">Paid Optimization Configuration</div>
+                        <div class="sleepinglucid-panel-body">
+                            <form id="paid-opt-form" onsubmit="runPaidOptimization(event)">
+                                <div class="form-row">
+                                    <label for="paid-opt-symbol-input">CME Symbol / Ticker:</label>
+                                    <select id="paid-opt-symbol-input">
+                                        <option value="ES">ES (E-mini S&P 500)</option>
+                                        <option value="NQ">NQ (E-mini NASDAQ-100)</option>
+                                        <option value="CL">CL (Crude Oil)</option>
+                                        <option value="GC">GC (Gold)</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-opt-start-date-input">Start Date:</label>
+                                    <input type="date" id="paid-opt-start-date-input" value="2026-05-01">
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-opt-end-date-input">End Date:</label>
+                                    <input type="date" id="paid-opt-end-date-input" value="2026-05-18">
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-fast-range-input">Fast MA Range:</label>
+                                    <input type="text" id="paid-fast-range-input" value="5-30" placeholder="e.g. 5-30">
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-slow-range-input">Slow MA Range:</label>
+                                    <input type="text" id="paid-slow-range-input" value="30-100" placeholder="e.g. 30-100">
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-opt-cash-input">Starting Capital ($):</label>
+                                    <input type="number" id="paid-opt-cash-input" value="50000" min="1000">
+                                </div>
+                                <div class="form-row">
+                                    <label for="paid-opt-qty-input">Trade Sizing (Qty):</label>
+                                    <input type="number" id="paid-opt-qty-input" value="2" min="1">
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="paid-opt-vp-check" checked>
+                                    <label for="paid-opt-vp-check">Enable Volume Profile Gating</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="paid-opt-regime-check" checked>
+                                    <label for="paid-opt-regime-check">Enable Regime Filter</label>
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="paid-opt-lob-check">
+                                    <label for="paid-opt-lob-check">Enable Order Book Analysis (Databento)</label>
+                                </div>
+                                <button type="submit" class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Run Paid Optimization</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Right Results Block -->
+                    <div class="sleepinglucid-panel results-panel">
+                        <div class="sleepinglucid-panel-title">Paid Optimization Results</div>
+                        <div class="sleepinglucid-panel-body results-body" id="paid-opt-results-output">
+                            <div class="sleepinglucid-empty-results">
+                                <div style="font-size: 16px; font-weight: bold; color: var(--sleepinglucid-purple);">No Paid Optimization Run</div>
+                                <div style="margin-top: 5px; color: #666;">Configure parameters and click "Run Paid Optimization" to find optimal strategy parameters using Databento tick-level data.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane 6: Live Execution Gateway -->
             <div id="pane-live-execution" class="tab-pane">
                 <div class="sleepinglucid-panel" style="height: 100%;">
                     <div class="sleepinglucid-panel-title">Interactive Brokers Gateway Management & Live Execution Strategies</div>
@@ -347,6 +494,14 @@
                                 <div class="form-row checkbox-row">
                                     <input type="checkbox" checked>
                                     <label>Enable Fat-Finger Circuit Breakers</label>
+                                </div>
+                                <div class="form-row">
+                                    <label>Discord Webhook URL:</label>
+                                    <input type="text" id="discord-webhook-url" placeholder="https://discord.com/api/webhooks/..." value="">
+                                </div>
+                                <div class="form-row checkbox-row">
+                                    <input type="checkbox" id="discord-enabled" checked>
+                                    <label for="discord-enabled">Enable Discord Notifications</label>
                                 </div>
                                 <button class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Connect Live IB Bridge</button>
                             </div>

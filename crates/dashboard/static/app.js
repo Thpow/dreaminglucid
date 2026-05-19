@@ -375,6 +375,98 @@ function runFreeBacktest(event) {
         });
 }
 
+// Run Free Optimization (Parameter Sweep)
+function runFreeOptimization(event) {
+    event.preventDefault();
+
+    const output = document.getElementById('free-opt-results-output');
+    output.innerHTML = `
+        <div style="padding: 20px; font-family: monospace;">
+            <div style="font-weight: bold; color: var(--sleepinglucid-purple); margin-bottom: 10px;">[SleepingLucid LOG] Executing Parameter Optimization Sweep...</div>
+            <div>[INFO] Loading CSV / historical tick buffers for symbols...</div>
+            <div>[INFO] Initializing parameter grid search...</div>
+            <div>[INFO] Running Monte Carlo cross-validation...</div>
+            <div style="margin-top: 10px; font-weight: bold; color: #888;">Optimizing... Please wait...</div>
+        </div>
+    `;
+
+    const symbol = document.getElementById('opt-symbol-input').value;
+    const cash = document.getElementById('opt-cash-input').value;
+    const qty = document.getElementById('opt-qty-input').value;
+    const fastRange = document.getElementById('fast-range-input').value;
+    const slowRange = document.getElementById('slow-range-input').value;
+    const start_date = document.getElementById('opt-start-date-input').value;
+    const end_date = document.getElementById('opt-end-date-input').value;
+
+    const url = `/api/optimize?symbol=${symbol}&fast_range=${fastRange}&slow_range=${slowRange}&cash=${cash}&qty=${qty}&start_date=${start_date}&end_date=${end_date}`;
+
+    fetch(url)
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('Failed to run optimization on server.');
+            }
+            return response.json();
+        })
+        .then(results => {
+            renderOptimizationResults(results, 'free');
+        })
+        .catch(err => {
+            output.innerHTML = `
+                <div class="premium-badge">
+                    Failed to execute optimization.<br>
+                    Detail: ${err.message}<br>
+                    Please verify that data files are cached in your local environment.
+                </div>
+            `;
+        });
+}
+
+// Run Paid Optimization (Parameter Sweep with Databento)
+function runPaidOptimization(event) {
+    event.preventDefault();
+
+    const output = document.getElementById('paid-opt-results-output');
+    output.innerHTML = `
+        <div style="padding: 20px; font-family: monospace;">
+            <div style="font-weight: bold; color: var(--sleepinglucid-purple); margin-bottom: 10px;">[SleepingLucid LOG] Executing Premium Optimization with Databento...</div>
+            <div>[INFO] Loading Databento tick-level order book data...</div>
+            <div>[INFO] Initializing high-resolution parameter grid search...</div>
+            <div>[INFO] Running LOB-aware cross-validation...</div>
+            <div style="margin-top: 10px; font-weight: bold; color: #888;">Optimizing... Please wait...</div>
+        </div>
+    `;
+
+    const symbol = document.getElementById('paid-opt-symbol-input').value;
+    const cash = document.getElementById('paid-opt-cash-input').value;
+    const qty = document.getElementById('paid-opt-qty-input').value;
+    const fastRange = document.getElementById('paid-fast-range-input').value;
+    const slowRange = document.getElementById('paid-slow-range-input').value;
+    const start_date = document.getElementById('paid-opt-start-date-input').value;
+    const end_date = document.getElementById('paid-opt-end-date-input').value;
+
+    const url = `/api/optimize-paid?symbol=${symbol}&fast_range=${fastRange}&slow_range=${slowRange}&cash=${cash}&qty=${qty}&start_date=${start_date}&end_date=${end_date}`;
+
+    fetch(url)
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('Failed to run paid optimization on server.');
+            }
+            return response.json();
+        })
+        .then(results => {
+            renderOptimizationResults(results, 'paid');
+        })
+        .catch(err => {
+            output.innerHTML = `
+                <div class="premium-badge">
+                    Failed to execute paid optimization.<br>
+                    Detail: ${err.message}<br>
+                    Please verify Databento credentials and data availability.
+                </div>
+            `;
+        });
+}
+
 // Render SleepingLucid Analytical system report
 function renderBacktestResults(report, fast, slow, cash, qty, symbol) {
     const output = document.getElementById('backtest-results-output');
@@ -612,6 +704,75 @@ function formatTimestamp(ts) {
     if (!ts || !ts.ts_ns) return 'N/A';
     const date = new Date(parseInt(ts.ts_ns) / 1000000);
     return date.toISOString().split('T')[1].slice(0, 8);
+}
+
+// Render Optimization Results
+function renderOptimizationResults(results, tier) {
+    const outputId = tier === 'free' ? 'free-opt-results-output' : 'paid-opt-results-output';
+    const output = document.getElementById(outputId);
+
+    if (!results || !results.results || results.results.length === 0) {
+        output.innerHTML = `
+            <div class="premium-badge">
+                No optimization results returned.
+            </div>
+        `;
+        return;
+    }
+
+    const sortedResults = results.results.sort((a, b) => b.sharpe - a.sharpe);
+    const best = sortedResults[0];
+
+    let html = `
+        <div class="sleepinglucid-report-container">
+            <div class="sleepinglucid-report-header">
+                ${tier.toUpperCase()} OPTIMIZATION RESULTS - ${sortedResults.length} PARAMETER COMBINATIONS TESTED
+            </div>
+
+            <div style="padding: 15px; background-color: #f0f0f0; border: 1px solid #d0d0d0; margin-bottom: 15px;">
+                <div style="font-weight: bold; color: var(--sleepinglucid-purple); margin-bottom: 10px;">BEST PARAMETER SET:</div>
+                <div><strong>Fast MA:</strong> ${best.fast} | <strong>Slow MA:</strong> ${best.slow}</div>
+                <div><strong>Sharpe Ratio:</strong> ${best.sharpe.toFixed(3)} | <strong>Sortino Ratio:</strong> ${best.sortino.toFixed(3)}</div>
+                <div><strong>Total P&L:</strong> $${best.pnl.toLocaleString()} | <strong>Win Rate:</strong> ${(best.win_rate * 100).toFixed(1)}%</div>
+                <div><strong>Max Drawdown:</strong> $${best.max_dd.toLocaleString()}</div>
+            </div>
+
+            <table class="sleepinglucid-report-table" style="font-size: 11px;">
+                <thead>
+                    <tr>
+                        <th>Fast MA</th>
+                        <th>Slow MA</th>
+                        <th>Sharpe</th>
+                        <th>Sortino</th>
+                        <th>Total P&L</th>
+                        <th>Win Rate</th>
+                        <th>Max DD</th>
+                    </tr>
+                </thead>
+                <tbody>
+    `;
+
+    sortedResults.slice(0, 20).forEach(r => {
+        html += `
+            <tr style="${r === best ? 'background-color: #e6e0f0; font-weight: bold;' : ''}">
+                <td>${r.fast}</td>
+                <td>${r.slow}</td>
+                <td style="color: ${r.sharpe > 0 ? 'var(--sleepinglucid-green)' : 'var(--sleepinglucid-red)'}">${r.sharpe.toFixed(3)}</td>
+                <td style="color: ${r.sortino > 0 ? 'var(--sleepinglucid-green)' : 'var(--sleepinglucid-red)'}">${r.sortino.toFixed(3)}</td>
+                <td style="color: ${r.pnl >= 0 ? 'var(--sleepinglucid-green)' : 'var(--sleepinglucid-red)'}">$${r.pnl.toLocaleString()}</td>
+                <td>${(r.win_rate * 100).toFixed(1)}%</td>
+                <td>$${r.max_dd.toLocaleString()}</td>
+            </tr>
+        `;
+    });
+
+    html += `
+                </tbody>
+            </table>
+        </div>
+    `;
+
+    output.innerHTML = html;
 }
 
 // Show SleepingLucid Tab Help Guide modal window

@@ -34,6 +34,7 @@ members = [
     "crates/risk-firewall",
     "crates/persistence",
     "crates/dashboard",
+    "crates/baked-models",
 ]
 
 [workspace.package]
@@ -78,6 +79,7 @@ oms            = { path = "crates/oms" }
 risk-firewall  = { path = "crates/risk-firewall" }
 persistence    = { path = "crates/persistence" }
 dashboard      = { path = "crates/dashboard" }
+baked-models   = { path = "crates/baked-models" }
 
 # External
 serde       = { version = "1", features = ["derive"] }

@@ -136,6 +136,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "baked-models"
+version = "0.1.0"
+dependencies = [
+ "core-types",
+ "event-model",
+ "regime-filter",
+ "serde",
+ "strategy-api",
+ "volume-profile",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -406,6 +418,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "backtester",
+ "baked-models",
  "chrono",
  "core-types",
  "event-model",
@@ -415,9 +428,11 @@ dependencies = [
  "prop-rules",
  "rand",
  "regime-filter",
+ "reqwest",
  "rust-embed",
  "serde",
  "serde_json",
+ "signal-server",
  "strategy-api",
  "tokio",
  "tokio-tungstenite",

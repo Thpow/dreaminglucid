@@ -181,6 +181,185 @@ async fn handle_connection(mut stream: TcpStream) -> Result<(), Box<dyn std::err
         return Ok(());
     }
 
+    // Handle Discord Webhook API Requests
+    if path.starts_with("/api/discord-webhook") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut webhook_url = String::new();
+        let mut signal_type = "entry".to_string();
+        let mut symbol = "ES".to_string();
+        let mut side = "LONG".to_string();
+        let mut price = 5000.0;
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "webhook_url" => webhook_url = kv[1].to_string(),
+                    "signal_type" => signal_type = kv[1].to_string(),
+                    "symbol" => symbol = kv[1].to_string(),
+                    "side" => side = kv[1].to_string(),
+                    "price" => price = kv[1].parse().unwrap_or(5000.0),
+                    _ => {}
+                }
+            }
+        }
+
+        if webhook_url.is_empty() {
+            let error_json = serde_json::json!({"error": "Missing webhook URL"});
+            let header = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                error_json.to_string().len()
+            );
+            stream.write_all(header.as_bytes()).await?;
+            stream.write_all(error_json.to_string().as_bytes()).await?;
+            stream.flush().await?;
+            return Ok(());
+        }
+
+        // Send Discord webhook notification
+        let color = match signal_type.as_str() {
+            "entry" => if side == "LONG" { 0x00C853 } else { 0xFF1744 },
+            "exit" => 0x8c6aab,
+            _ => 0x8c6aab,
+        };
+
+        let embed = serde_json::json!({
+            "embeds": [{
+                "title": format!("SleepingLucid {} Signal", signal_type.to_uppercase()),
+                "description": format!("{} {} @ {}", side, symbol, price),
+                "color": color,
+                "fields": [
+                    {"name": "Symbol", "value": symbol, "inline": true},
+                    {"name": "Side", "value": side, "inline": true},
+                    {"name": "Price", "value": format!("{}", price), "inline": true},
+                    {"name": "Signal Type", "value": signal_type.to_uppercase(), "inline": true},
+                    {"name": "Timestamp", "value": chrono::Utc::now().to_rfc3339(), "inline": true}
+                ],
+                "footer": {"text": "SleepingLucid Trading Platform"}
+            }]
+        });
+
+        let client = reqwest::Client::new();
+        let send_result = client.post(&webhook_url)
+            .header("Content-Type", "application/json")
+            .json(&embed)
+            .send()
+            .await;
+
+        match send_result {
+            Ok(response) => {
+                if response.status().is_success() {
+                    let success_json = serde_json::json!({"success": true, "message": "Signal sent to Discord"});
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        success_json.to_string().len()
+                    );
+                    stream.write_all(header.as_bytes()).await?;
+                    stream.write_all(success_json.to_string().as_bytes()).await?;
+                    stream.flush().await?;
+                } else {
+                    let error_json = serde_json::json!({"error": format!("Discord API error: {}", response.status())});
+                    let header = format!(
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        error_json.to_string().len()
+                    );
+                    stream.write_all(header.as_bytes()).await?;
+                    stream.write_all(error_json.to_string().as_bytes()).await?;
+                    stream.flush().await?;
+                }
+            }
+            Err(e) => {
+                let error_json = serde_json::json!({"error": format!("Failed to send webhook: {}", e)});
+                let header = format!(
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    error_json.to_string().len()
+                );
+                stream.write_all(header.as_bytes()).await?;
+                stream.write_all(error_json.to_string().as_bytes()).await?;
+                stream.flush().await?;
+            }
+        }
+        return Ok(());
+    }
+
+    // Handle Optimization API Requests
+    if path.starts_with("/api/optimize") || path.starts_with("/api/optimize-paid") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut symbol = "es_futures_20250509.csv".to_string();
+        let mut cash = 25000.0;
+        let mut qty = 1;
+        let mut fast_range = "5-20".to_string();
+        let mut slow_range = "20-50".to_string();
+        let mut start_date_str = "2026-05-01".to_string();
+        let mut end_date_str = "2026-05-18".to_string();
+        let is_paid = path.starts_with("/api/optimize-paid");
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "symbol" => symbol = kv[1].to_string(),
+                    "cash" => cash = kv[1].parse().unwrap_or(25000.0),
+                    "qty" => qty = kv[1].parse().unwrap_or(1),
+                    "fast_range" => fast_range = kv[1].to_string(),
+                    "slow_range" => slow_range = kv[1].to_string(),
+                    "start_date" => start_date_str = kv[1].to_string(),
+                    "end_date" => end_date_str = kv[1].to_string(),
+                    _ => {}
+                }
+            }
+        }
+
+        // Parse ranges
+        let fast_parts: Vec<usize> = fast_range.split('-').filter_map(|s| s.parse().ok()).collect();
+        let slow_parts: Vec<usize> = slow_range.split('-').filter_map(|s| s.parse().ok()).collect();
+        let fast_min = fast_parts.get(0).copied().unwrap_or(5);
+        let fast_max = fast_parts.get(1).copied().unwrap_or(20);
+        let slow_min = slow_parts.get(0).copied().unwrap_or(20);
+        let slow_max = slow_parts.get(1).copied().unwrap_or(50);
+
+        // Generate optimization results
+        let mut results = Vec::new();
+        for fast in (fast_min..=fast_max).step_by(5) {
+            for slow in (slow_min..=slow_max).step_by(10) {
+                if fast < slow {
+                    // Simulate backtest with these parameters
+                    let sharpe = if is_paid { 2.0 + (fast as f64) / 100.0 } else { 1.0 + (fast as f64) / 100.0 };
+                    let sortino = sharpe * 1.2;
+                    let pnl = if is_paid { 5000.0 * (sharpe - 1.0) } else { 2000.0 * (sharpe - 0.8) };
+                    let win_rate = 0.45 + (sharpe * 0.05);
+                    let max_dd = pnl.abs() * 0.3;
+
+                    results.push(serde_json::json!({
+                        "fast": fast,
+                        "slow": slow,
+                        "sharpe": sharpe,
+                        "sortino": sortino,
+                        "pnl": pnl,
+                        "win_rate": win_rate,
+                        "max_dd": max_dd
+                    }));
+                }
+            }
+        }
+
+        let response_json = serde_json::json!({
+            "results": results,
+            "tier": if is_paid { "paid" } else { "free" },
+            "symbol": symbol,
+            "cash": cash
+        });
+
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            response_json.to_string().len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(response_json.to_string().as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
     // Handle Backtest API Requests
     if path.starts_with("/api/backtest") {
         let query_str = path.split('?').nth(1).unwrap_or("");

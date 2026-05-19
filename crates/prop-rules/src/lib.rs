@@ -79,6 +79,11 @@ pub struct PropRulesConfig {
     /// If true, reject any new entry intents while the kill switch is active.
     /// Liquidations are still allowed when force_flatten is true.
     pub fail_closed_on_kill: bool,
+    /// Minimum consistency percentage (e.g., 0.40 for 40% consistency rule).
+    /// Consistency = (winning days / total trading days) over evaluation period.
+    pub min_consistency_pct: f64,
+    /// Number of profitable days required for payout eligibility.
+    pub profit_days_required: i64,
 }
 
 impl PropRulesConfig {
@@ -94,6 +99,32 @@ impl PropRulesConfig {
             per_symbol_caps: HashMap::new(),
             max_orders_per_day: 200,
             fail_closed_on_kill: true,
+            min_consistency_pct: 0.40, // 40% consistency rule
+            profit_days_required: 3, // 3 profitable days for payout
+        }
+    }
+
+    /// Tradovate $25k evaluation configuration for Lucid Trading.
+    /// Rules: max 2 mini or 20 micro contracts, 40% consistency rule, 3 days of profit for payout.
+    pub fn tradovate_25k_eval() -> Self {
+        let mut per_symbol_caps = HashMap::new();
+        // ES: max 2 mini or 20 micro (1 mini = 5 micro for position sizing purposes)
+        per_symbol_caps.insert(core_types::Symbol("ES".to_string()), 20); // Allow up to 20 micro contracts
+        per_symbol_caps.insert(core_types::Symbol("NQ".to_string()), 20);
+        per_symbol_caps.insert(core_types::Symbol("CL".to_string()), 20);
+        per_symbol_caps.insert(core_types::Symbol("GC".to_string()), 20);
+
+        Self {
+            starting_balance: 25_000.0,
+            daily_loss_limit: 500.0, // Typical daily loss limit for 25k eval
+            trailing_drawdown: 1_000.0, // Trailing drawdown
+            trailing_lock_at: 1_000.0, // Floor locks at +$1k profit
+            max_total_contracts: 20, // Max 20 micro contracts total
+            per_symbol_caps,
+            max_orders_per_day: 200,
+            fail_closed_on_kill: true,
+            min_consistency_pct: 0.40, // 40% consistency rule
+            profit_days_required: 3, // 3 profitable days for payout
         }
     }
 }
@@ -114,6 +145,10 @@ pub struct PropRules {
     floor_locked: bool,
     /// Latched kill-switch state. Once true, stays true until external reset.
     kill_active: bool,
+    /// Total trading days tracked (for consistency calculation).
+    total_trading_days: i64,
+    /// Number of profitable trading days (for payout eligibility).
+    profitable_days: i64,
 }
 
 impl PropRules {
@@ -129,6 +164,8 @@ impl PropRules {
             trailing_floor,
             floor_locked: false,
             kill_active: false,
+            total_trading_days: 0,
+            profitable_days: 0,
         }
     }
 
@@ -147,6 +184,32 @@ impl PropRules {
         self.kill_active
     }
 
+    /// Current consistency percentage (winning days / total trading days).
+    pub fn consistency_pct(&self) -> f64 {
+        if self.total_trading_days == 0 {
+            0.0
+        } else {
+            self.profitable_days as f64 / self.total_trading_days as f64
+        }
+    }
+
+    /// Number of profitable trading days tracked.
+    pub fn profitable_days(&self) -> i64 {
+        self.profitable_days
+    }
+
+    /// Total trading days tracked.
+    pub fn total_trading_days(&self) -> i64 {
+        self.total_trading_days
+    }
+
+    /// Check if payout eligibility requirements are met.
+    pub fn payout_eligible(&self) -> bool {
+        let consistency_met = self.consistency_pct() >= self.cfg.min_consistency_pct;
+        let profit_days_met = self.profitable_days >= self.cfg.profit_days_required;
+        consistency_met && profit_days_met
+    }
+
     fn day_of(ts: Ts) -> i64 {
         ts.nanos().div_euclid(86_400 * 1_000_000_000)
     }
@@ -154,6 +217,14 @@ impl PropRules {
     fn maybe_roll_day(&mut self, ts: Ts, equity: f64) {
         let d = Self::day_of(ts);
         if d != self.current_day {
+            // Track previous day's profitability before rolling
+            if self.current_day != i64::MIN {
+                self.total_trading_days += 1;
+                let day_pnl = equity - self.day_start_equity;
+                if day_pnl > 0.0 {
+                    self.profitable_days += 1;
+                }
+            }
             self.current_day = d;
             self.day_start_equity = equity;
             self.orders_today = 0;
