@@ -27,5 +27,4 @@ volume-profile = { workspace = true }
 rand           = { workspace = true }
 chrono         = { workspace = true }
 baked-models   = { workspace = true }
-signal-server  = { workspace = true }
 reqwest        = { workspace = true }

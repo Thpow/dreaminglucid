@@ -280,3 +280,386 @@ impl Strategy for VolumeProfileMaCross {
         }
     }
 }
+
+// -- RSI Mean Reversion Strategy ---------------------------------------------
+
+/// Wilder's RSI mean-reversion strategy.
+///
+/// Buys when RSI drops below `oversold` (e.g. 30) — price is stretched to the
+/// downside and likely to revert. Sells when RSI rises above `overbought`
+/// (e.g. 70). Exits when RSI crosses back to neutral zone.
+pub struct RsiMeanReversion {
+    id: StrategyId,
+    symbol: Symbol,
+    period: usize,
+    oversold: f64,
+    overbought: f64,
+    qty: i64,
+    net_qty: i64,
+    avg_gain: f64,
+    avg_loss: f64,
+    prev_close: f64,
+    count: usize,
+    last_signal: i32,
+}
+
+impl RsiMeanReversion {
+    /// Construct an RSI mean-reversion strategy.
+    ///
+    /// * `period` — RSI lookback (typically 14).
+    /// * `oversold` — RSI level below which we buy (e.g. 30.0).
+    /// * `overbought` — RSI level above which we sell (e.g. 70.0).
+    pub fn new(
+        id: impl Into<String>,
+        symbol: Symbol,
+        period: usize,
+        oversold: f64,
+        overbought: f64,
+        qty: i64,
+    ) -> Self {
+        assert!(period > 0, "RSI period must be > 0");
+        assert!(oversold < overbought, "oversold must be < overbought");
+        Self {
+            id: StrategyId::new(id),
+            symbol,
+            period,
+            oversold,
+            overbought,
+            qty,
+            net_qty: 0,
+            avg_gain: 0.0,
+            avg_loss: 0.0,
+            prev_close: 0.0,
+            count: 0,
+            last_signal: 0,
+        }
+    }
+
+    fn compute_rsi(&mut self, close: f64) -> Option<f64> {
+        if self.count == 0 {
+            self.prev_close = close;
+            self.count += 1;
+            return None;
+        }
+
+        let change = close - self.prev_close;
+        self.prev_close = close;
+        self.count += 1;
+
+        let gain = if change > 0.0 { change } else { 0.0 };
+        let loss = if change < 0.0 { -change } else { 0.0 };
+
+        if self.count <= self.period {
+            // Accumulate initial window
+            self.avg_gain += gain / self.period as f64;
+            self.avg_loss += loss / self.period as f64;
+            return None;
+        } else if self.count == self.period + 1 {
+            // First RSI value uses simple average already accumulated
+            self.avg_gain = (self.avg_gain * self.period as f64 + gain) / self.period as f64;
+            self.avg_loss = (self.avg_loss * self.period as f64 + loss) / self.period as f64;
+        } else {
+            // Wilder's smoothing
+            self.avg_gain = (self.avg_gain * (self.period - 1) as f64 + gain) / self.period as f64;
+            self.avg_loss = (self.avg_loss * (self.period - 1) as f64 + loss) / self.period as f64;
+        }
+
+        if self.avg_loss == 0.0 {
+            return Some(100.0);
+        }
+        let rs = self.avg_gain / self.avg_loss;
+        Some(100.0 - (100.0 / (1.0 + rs)))
+    }
+}
+
+impl Strategy for RsiMeanReversion {
+    fn id(&self) -> &StrategyId {
+        &self.id
+    }
+
+    fn on_bar(&mut self, ctx: &StrategyCtx<'_>, bar: &Bar, out: &mut Vec<OrderIntent>) {
+        if ctx.meta.symbol != self.symbol {
+            return;
+        }
+        let Some(rsi) = self.compute_rsi(bar.close.value()) else {
+            return;
+        };
+
+        let signal = if rsi < self.oversold {
+            1 // oversold -> buy
+        } else if rsi > self.overbought {
+            -1 // overbought -> sell/exit
+        } else {
+            0
+        };
+
+        if signal == self.last_signal {
+            return;
+        }
+        self.last_signal = signal;
+
+        let target: i64 = if signal == 1 { self.qty } else { 0 };
+        let delta = target - self.net_qty;
+        if delta == 0 {
+            return;
+        }
+        let side = if delta > 0 { Side::Buy } else { Side::Sell };
+        out.push(OrderIntent {
+            ts: ctx.ts,
+            strategy: self.id.clone(),
+            symbol: self.symbol.clone(),
+            side,
+            qty: Qty::new(delta.abs()),
+            order_type: OrderType::Market,
+            client_tag: format!("rsi-revert-{}", signal),
+        });
+    }
+
+    fn on_position_update(&mut self, evt: &PositionUpdateEvt) {
+        if evt.symbol == self.symbol {
+            self.net_qty = evt.net_qty.value();
+        }
+    }
+}
+
+// -- Bollinger Band Breakout Strategy ----------------------------------------
+
+/// Bollinger Band breakout strategy.
+///
+/// Tracks the N-period SMA and standard deviation of closes. When price
+/// closes above the upper band (SMA + `num_std` * sigma), goes long expecting
+/// momentum continuation. Exits when price retreats to the middle band.
+pub struct BollingerBreakout {
+    id: StrategyId,
+    symbol: Symbol,
+    period: usize,
+    num_std: f64,
+    qty: i64,
+    net_qty: i64,
+    closes: VecDeque<f64>,
+    last_signal: i32,
+}
+
+impl BollingerBreakout {
+    /// Construct a Bollinger Band breakout strategy.
+    ///
+    /// * `period` — SMA lookback for the middle band (typically 20).
+    /// * `num_std` — Number of standard deviations for the bands (typically 2.0).
+    pub fn new(
+        id: impl Into<String>,
+        symbol: Symbol,
+        period: usize,
+        num_std: f64,
+        qty: i64,
+    ) -> Self {
+        assert!(period >= 2, "BB period must be >= 2");
+        Self {
+            id: StrategyId::new(id),
+            symbol,
+            period,
+            num_std,
+            qty,
+            net_qty: 0,
+            closes: VecDeque::with_capacity(period),
+            last_signal: 0,
+        }
+    }
+
+    fn bands(&self) -> Option<(f64, f64, f64)> {
+        if self.closes.len() < self.period {
+            return None;
+        }
+        let sum: f64 = self.closes.iter().sum();
+        let mean = sum / self.period as f64;
+        let variance: f64 =
+            self.closes.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / self.period as f64;
+        let std_dev = variance.sqrt();
+        Some((
+            mean - self.num_std * std_dev, // lower band
+            mean,                          // middle band (SMA)
+            mean + self.num_std * std_dev,  // upper band
+        ))
+    }
+}
+
+impl Strategy for BollingerBreakout {
+    fn id(&self) -> &StrategyId {
+        &self.id
+    }
+
+    fn on_bar(&mut self, ctx: &StrategyCtx<'_>, bar: &Bar, out: &mut Vec<OrderIntent>) {
+        if ctx.meta.symbol != self.symbol {
+            return;
+        }
+        let close = bar.close.value();
+        if self.closes.len() == self.period {
+            self.closes.pop_front();
+        }
+        self.closes.push_back(close);
+
+        let Some((lower, middle, upper)) = self.bands() else {
+            return;
+        };
+
+        let signal = if close > upper {
+            1 // breakout above upper band -> long
+        } else if close < lower {
+            -1 // breakdown below lower band -> short exit
+        } else if close < middle && self.last_signal == 1 {
+            0 // retreated to mean -> flatten
+        } else if close > middle && self.last_signal == -1 {
+            0 // retreated to mean -> flatten
+        } else {
+            self.last_signal
+        };
+
+        if signal == self.last_signal {
+            return;
+        }
+        self.last_signal = signal;
+
+        let target: i64 = if signal == 1 { self.qty } else { 0 };
+        let delta = target - self.net_qty;
+        if delta == 0 {
+            return;
+        }
+        let side = if delta > 0 { Side::Buy } else { Side::Sell };
+        out.push(OrderIntent {
+            ts: ctx.ts,
+            strategy: self.id.clone(),
+            symbol: self.symbol.clone(),
+            side,
+            qty: Qty::new(delta.abs()),
+            order_type: OrderType::Market,
+            client_tag: format!("bb-breakout-{}", signal),
+        });
+    }
+
+    fn on_position_update(&mut self, evt: &PositionUpdateEvt) {
+        if evt.symbol == self.symbol {
+            self.net_qty = evt.net_qty.value();
+        }
+    }
+}
+
+// -- VWAP Deviation Strategy -------------------------------------------------
+
+/// VWAP deviation mean-reversion strategy.
+///
+/// Computes a running session VWAP and standard deviation of price around it.
+/// Buys when price drops more than `entry_std` deviations below VWAP (oversold
+/// relative to volume-weighted fair value). Exits when price returns to VWAP.
+pub struct VwapDeviation {
+    id: StrategyId,
+    symbol: Symbol,
+    entry_std: f64,
+    qty: i64,
+    net_qty: i64,
+    cum_vol: f64,
+    cum_pv: f64,
+    cum_pv2: f64,
+    count: usize,
+    last_signal: i32,
+}
+
+impl VwapDeviation {
+    /// Construct a VWAP deviation strategy.
+    ///
+    /// * `entry_std` — Number of standard deviations from VWAP to trigger entry (e.g. 1.5).
+    pub fn new(
+        id: impl Into<String>,
+        symbol: Symbol,
+        entry_std: f64,
+        qty: i64,
+    ) -> Self {
+        assert!(entry_std > 0.0, "entry_std must be positive");
+        Self {
+            id: StrategyId::new(id),
+            symbol,
+            entry_std,
+            qty,
+            net_qty: 0,
+            cum_vol: 0.0,
+            cum_pv: 0.0,
+            cum_pv2: 0.0,
+            count: 0,
+            last_signal: 0,
+        }
+    }
+
+    fn update_vwap(&mut self, typical_price: f64, volume: f64) -> Option<(f64, f64)> {
+        self.cum_vol += volume;
+        self.cum_pv += typical_price * volume;
+        self.cum_pv2 += typical_price * typical_price * volume;
+        self.count += 1;
+
+        if self.cum_vol <= 0.0 || self.count < 20 {
+            return None;
+        }
+        let vwap = self.cum_pv / self.cum_vol;
+        let variance = (self.cum_pv2 / self.cum_vol) - vwap * vwap;
+        let std_dev = if variance > 0.0 { variance.sqrt() } else { 0.0 };
+        Some((vwap, std_dev))
+    }
+}
+
+impl Strategy for VwapDeviation {
+    fn id(&self) -> &StrategyId {
+        &self.id
+    }
+
+    fn on_bar(&mut self, ctx: &StrategyCtx<'_>, bar: &Bar, out: &mut Vec<OrderIntent>) {
+        if ctx.meta.symbol != self.symbol {
+            return;
+        }
+        let typical = (bar.high.value() + bar.low.value() + bar.close.value()) / 3.0;
+        let vol = bar.volume as f64;
+
+        let Some((vwap, std_dev)) = self.update_vwap(typical, vol) else {
+            return;
+        };
+
+        if std_dev < 0.001 {
+            return; // avoid signals when volatility is negligible
+        }
+
+        let z_score = (bar.close.value() - vwap) / std_dev;
+
+        let signal = if z_score < -self.entry_std {
+            1 // oversold relative to VWAP -> buy
+        } else if z_score > self.entry_std {
+            -1 // overbought relative to VWAP -> sell signal
+        } else if z_score.abs() < 0.5 && self.last_signal != 0 {
+            0 // returned to fair value -> flatten
+        } else {
+            self.last_signal
+        };
+
+        if signal == self.last_signal {
+            return;
+        }
+        self.last_signal = signal;
+
+        let target: i64 = if signal == 1 { self.qty } else { 0 };
+        let delta = target - self.net_qty;
+        if delta == 0 {
+            return;
+        }
+        let side = if delta > 0 { Side::Buy } else { Side::Sell };
+        out.push(OrderIntent {
+            ts: ctx.ts,
+            strategy: self.id.clone(),
+            symbol: self.symbol.clone(),
+            side,
+            qty: Qty::new(delta.abs()),
+            order_type: OrderType::Market,
+            client_tag: format!("vwap-dev-{}", signal),
+        });
+    }
+
+    fn on_position_update(&mut self, evt: &PositionUpdateEvt) {
+        if evt.symbol == self.symbol {
+            self.net_qty = evt.net_qty.value();
+        }
+    }
+}

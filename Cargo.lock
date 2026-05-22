@@ -140,11 +140,7 @@ name = "baked-models"
 version = "0.1.0"
 dependencies = [
  "core-types",
- "event-model",
- "regime-filter",
  "serde",
- "strategy-api",
- "volume-profile",
 ]
 
 [[package]]
@@ -432,7 +428,6 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
- "signal-server",
  "strategy-api",
  "tokio",
  "tokio-tungstenite",

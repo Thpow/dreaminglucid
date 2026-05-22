@@ -9,8 +9,4 @@ publish = false
 
 [dependencies]
 core-types = { workspace = true }
-event-model = { workspace = true }
-strategy-api = { workspace = true }
-regime-filter = { workspace = true }
-volume-profile = { workspace = true }
 serde = { workspace = true }

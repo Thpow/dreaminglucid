@@ -1,25 +1,48 @@
-# Updated Implementation Plan (Current State: May 17, 2026)
+# Updated Implementation Plan (Current State: May 19, 2026)
 
-## Current Status: Tier 1 ~60% Complete
+## Current Status: Tiers 1 & 5 COMPLETE, Tradovate Config DONE
 
-### ✅ Completed Infrastructure
-- Multi-symbol backtester (BacktestConfig accepts Vec<<InstrumentMeta>)
+### ✅ Completed (Tier 1 — Free Backtest)
+- Multi-symbol backtester with multi-strategy consensus (MA + VWAP + VP POC + ORB)
 - CSV ingestion with auto-detection, gzip support, timestamp normalization, OHLCV validation
-- Alpaca data source (free tier API) - fully implemented
-- Twelve Data source (free tier API) - fully implemented
+- Alpaca / Twelve Data / Yahoo Finance data sources
 - Parameter sweep with rayon parallelism + heatmap output (param-sweep crate)
-- Walk-forward with parameter stability scoring (enhanced walk-forward crate)
+- Walk-forward with parameter stability scoring (walk-forward crate)
 - Monte Carlo simulation for equity curve robustness (monte-carlo crate)
-- Trade log + equity curve capture in BacktestReport
-- **Volume profile crate** - fully implemented (POC, Value Area, VWAP, volume gaps, naked POCs, session segmentation)
-- **Regime filter crate** - fully implemented (volatility/trend/session regimes, composite classifier, transition detection)
+- Signal quality scoring crate (signal-quality)
+- Enhanced JSON report (rolling Sharpe/Sortino, regime timeline, volume profile snapshots)
+- CSV exports (trades, equity curve, signal log)
+- CLI integration (`free-backtest` command)
+- Yahoo Finance direct integration
+- Volume profile crate (POC, Value Area, VWAP, volume gaps, naked POCs)
+- Regime filter crate (volatility/trend/session regimes, composite classifier)
 
-### ❌ Remaining Tier 1 Work
-1. Signal quality scoring (new crate needed)
-2. Enhanced JSON report (rolling Sharpe, regime timeline)
-3. CSV exports (trades, equity curve, signal log)
-4. CLI integration (free-backtest command)
-5. Yahoo Finance direct integration (currently only CSV/Alpaca/TwelveData)
+### ✅ Completed (Tier 5 — Dashboard UI)
+- Bloomberg-terminal aesthetic dashboard (http://127.0.0.1:8081)
+- Real-time WebSocket 5s bar feed with candlestick chart
+- Horizontal Volume Profile, Fibonacci, ORB overlays
+- Free Backtester tab with full institutional analytics report
+- Free Optimization tab (real parameter sweep with actual backtests)
+- Paid Optimization tab (finer grid resolution)
+- Live Execution tab with IB Gateway config + Discord webhook
+- Baked strategy models crate (free + paid for ES/NQ)
+
+### ✅ Completed (Tradovate 25k Eval Rules)
+- $25,000 starting balance
+- $1,500 daily loss limit
+- $1,500 trailing max drawdown (EOD high-water mark)
+- Max 2 mini / 20 micro contracts per symbol (ES, NQ, CL, GC, YM, RTY)
+- 40% consistency rule (no single day > 40% of total profit)
+- 3 profitable days required for payout eligibility
+- Payout eligibility checker integrated into PropRules engine
+- Discord webhook integration for live signal notifications
+
+### ❌ Remaining Work (by priority)
+1. **Databento integration** — tick-level MBO/MBP-10 data for paid optimization
+2. **Live execution backend** — IB Gateway connection + order routing
+3. **Additional strategies** — CVD, VPIN, Avellaneda-Stoikov for paid tier
+4. **Persistence** — SQLite for trade logs, strategy state, audit trail
+5. **Paper trading engine** — simulated order fills with realistic latency
 
 ---
 

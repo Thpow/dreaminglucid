@@ -5,10 +5,8 @@
 //! serve as the starting point for further optimization and are used as
 //! the baseline for live execution.
 
-use core_types::{Price, Qty, Side, Symbol, Ts};
-use event_model::Bar;
+use core_types::{Qty, Symbol};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 /// Baked model configuration for a specific strategy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,10 +39,21 @@ pub struct BakedModelConfig {
     pub expected_win_rate: f64,
     /// Maximum drawdown from backtesting.
     pub max_drawdown: f64,
-    /// Backtest period start date.
+    /// Backtest period start date (YYYY-MM-DD).
     pub backtest_start: String,
-    /// Backtest period end date.
+    /// Backtest period end date (YYYY-MM-DD).
     pub backtest_end: String,
+    /// Tradovate account tier this model targets.
+    pub account_tier: AccountTier,
+}
+
+/// Account tier classification for prop-firm rule application.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AccountTier {
+    /// Free tier using Yahoo Finance / local CSV data.
+    Free,
+    /// Paid tier using Databento tick-level data.
+    Paid,
 }
 
 /// Free tier baked model - optimized for 5-second bars with Yahoo Finance data.
@@ -66,6 +75,7 @@ pub fn free_baked_es_model() -> BakedModelConfig {
         max_drawdown: 800.0,
         backtest_start: "2026-01-01".to_string(),
         backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Free,
     }
 }
 
@@ -88,6 +98,7 @@ pub fn free_baked_nq_model() -> BakedModelConfig {
         max_drawdown: 600.0,
         backtest_start: "2026-01-01".to_string(),
         backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Free,
     }
 }
 
@@ -111,6 +122,7 @@ pub fn paid_baked_es_model() -> BakedModelConfig {
         max_drawdown: 500.0,
         backtest_start: "2025-01-01".to_string(),
         backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Paid,
     }
 }
 
@@ -133,6 +145,53 @@ pub fn paid_baked_nq_model() -> BakedModelConfig {
         max_drawdown: 450.0,
         backtest_start: "2025-01-01".to_string(),
         backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Paid,
+    }
+}
+
+/// Free tier baked model - optimized for CL (Crude Oil) with Yahoo Finance data.
+pub fn free_baked_cl_model() -> BakedModelConfig {
+    BakedModelConfig {
+        model_id: "free-cl-ma-crossover-v1".to_string(),
+        model_name: "Free CL MA Crossover".to_string(),
+        symbol: Symbol("CL".to_string()),
+        fast_ma: 12,
+        slow_ma: 35,
+        qty: Qty::new(1),
+        confidence_threshold: 0.60,
+        enable_vp_gating: true,
+        enable_regime_filter: true,
+        vp_tick_size: 0.01,
+        expected_sharpe: 1.2,
+        expected_sortino: 1.6,
+        expected_win_rate: 0.48,
+        max_drawdown: 900.0,
+        backtest_start: "2026-01-01".to_string(),
+        backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Free,
+    }
+}
+
+/// Free tier baked model - optimized for GC (Gold) with Yahoo Finance data.
+pub fn free_baked_gc_model() -> BakedModelConfig {
+    BakedModelConfig {
+        model_id: "free-gc-ma-crossover-v1".to_string(),
+        model_name: "Free GC MA Crossover".to_string(),
+        symbol: Symbol("GC".to_string()),
+        fast_ma: 15,
+        slow_ma: 40,
+        qty: Qty::new(1),
+        confidence_threshold: 0.55,
+        enable_vp_gating: true,
+        enable_regime_filter: true,
+        vp_tick_size: 0.10,
+        expected_sharpe: 1.4,
+        expected_sortino: 1.9,
+        expected_win_rate: 0.51,
+        max_drawdown: 700.0,
+        backtest_start: "2026-01-01".to_string(),
+        backtest_end: "2026-05-18".to_string(),
+        account_tier: AccountTier::Free,
     }
 }
 
@@ -141,6 +200,8 @@ pub fn all_baked_models() -> Vec<BakedModelConfig> {
     vec![
         free_baked_es_model(),
         free_baked_nq_model(),
+        free_baked_cl_model(),
+        free_baked_gc_model(),
         paid_baked_es_model(),
         paid_baked_nq_model(),
     ]
@@ -155,11 +216,14 @@ pub fn get_baked_model(model_id: &str) -> Option<BakedModelConfig> {
 
 /// Get baked models for a specific tier.
 pub fn get_baked_models_for_tier(tier: &str) -> Vec<BakedModelConfig> {
-    match tier {
-        "free" => vec![free_baked_es_model(), free_baked_nq_model()],
-        "paid" => vec![paid_baked_es_model(), paid_baked_nq_model()],
-        _ => all_baked_models(),
-    }
+    all_baked_models()
+        .into_iter()
+        .filter(|m| match tier {
+            "free" => m.account_tier == AccountTier::Free,
+            "paid" => m.account_tier == AccountTier::Paid,
+            _ => true,
+        })
+        .collect()
 }
 
 /// Get baked models for a specific symbol.
@@ -204,7 +268,17 @@ mod tests {
     #[test]
     fn can_filter_by_tier() {
         let free_models = get_baked_models_for_tier("free");
-        assert_eq!(free_models.len(), 2);
-        assert!(free_models.iter().all(|m| m.model_id.contains("free")));
+        assert_eq!(free_models.len(), 4);
+        assert!(free_models.iter().all(|m| m.account_tier == AccountTier::Free));
+    }
+
+    #[test]
+    fn cl_and_gc_models_exist() {
+        let cl = get_baked_model("free-cl-ma-crossover-v1");
+        assert!(cl.is_some());
+        assert_eq!(cl.unwrap().symbol, Symbol("CL".to_string()));
+        let gc = get_baked_model("free-gc-ma-crossover-v1");
+        assert!(gc.is_some());
+        assert_eq!(gc.unwrap().symbol, Symbol("GC".to_string()));
     }
 }

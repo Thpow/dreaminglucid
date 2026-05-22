@@ -22,28 +22,28 @@
 
         <!-- SleepingLucid Beveled Tabs Row -->
         <nav class="sleepinglucid-tabs-nav">
-            <div class="tab-item active" onclick="switchTab('terminal')">
-                <span class="tab-label">📁 Platform Terminal</span>
+            <div class="tab-item active" data-tab="terminal" onclick="switchTab('terminal')">
+                <span class="tab-label">📁 Terminal</span>
                 <button class="help-btn" onclick="showHelp('terminal', event)">?</button>
             </div>
-            <div class="tab-item" onclick="switchTab('free-backtest')">
-                <span class="tab-label">📊 Free Backtester</span>
+            <div class="tab-item" data-tab="free-backtest" onclick="switchTab('free-backtest')">
+                <span class="tab-label">📊 Free Backtest</span>
                 <button class="help-btn" onclick="showHelp('free-backtest', event)">?</button>
             </div>
-            <div class="tab-item" onclick="switchTab('free-optimization')">
-                <span class="tab-label">🎯 Free Optimization</span>
+            <div class="tab-item" data-tab="free-optimization" onclick="switchTab('free-optimization')">
+                <span class="tab-label">🎯 Free Optimize</span>
                 <button class="help-btn" onclick="showHelp('free-optimization', event)">?</button>
             </div>
-            <div class="tab-item" onclick="switchTab('paid-backtest')">
-                <span class="tab-label">💼 Paid Backtester</span>
+            <div class="tab-item" data-tab="paid-backtest" onclick="switchTab('paid-backtest')">
+                <span class="tab-label">💼 Paid Backtest</span>
                 <button class="help-btn" onclick="showHelp('paid-backtest', event)">?</button>
             </div>
-            <div class="tab-item" onclick="switchTab('paid-optimization')">
-                <span class="tab-label">🚀 Paid Optimization</span>
+            <div class="tab-item" data-tab="paid-optimization" onclick="switchTab('paid-optimization')">
+                <span class="tab-label">🚀 Paid Optimize</span>
                 <button class="help-btn" onclick="showHelp('paid-optimization', event)">?</button>
             </div>
-            <div class="tab-item" onclick="switchTab('live-execution')">
-                <span class="tab-label">⚡ Live Execution Gateway</span>
+            <div class="tab-item" data-tab="live-execution" onclick="switchTab('live-execution')">
+                <span class="tab-label">⚡ Live Execution</span>
                 <button class="help-btn" onclick="showHelp('live-execution', event)">?</button>
             </div>
         </nav>

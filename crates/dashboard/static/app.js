@@ -302,24 +302,22 @@ function updateLOB(midPrice) {
 function switchTab(tabId) {
     activeTab = tabId;
     
-    // Switch active tab indicator
+    // Switch active tab indicator using data-tab attribute
     document.querySelectorAll('.tab-item').forEach(item => {
         item.classList.remove('active');
+        if (item.getAttribute('data-tab') === tabId) {
+            item.classList.add('active');
+        }
     });
-    
-    // Find active tab and highlight it
-    const activeItem = Array.from(document.querySelectorAll('.tab-item')).find(item => 
-        item.querySelector('.tab-label').textContent.toLowerCase().includes(tabId.split('-')[0])
-    );
-    if (activeItem) {
-        activeItem.classList.add('active');
-    }
 
     // Switch active pane
     document.querySelectorAll('.tab-pane').forEach(pane => {
         pane.classList.remove('active');
     });
-    document.getElementById('pane-' + tabId).classList.add('active');
+    const pane = document.getElementById('pane-' + tabId);
+    if (pane) {
+        pane.classList.add('active');
+    }
 
     // Trigger canvas redraw if terminal selected
     if (tabId === 'terminal') {
@@ -818,6 +816,20 @@ function showHelp(tabId, event) {
                 <li><strong>ORB Breakout & Support Strategy</strong> — enters breakout trades on ORB Ceiling/Floor breaches.</li>
             </ul>
         `;
+    } else if (tabId === 'free-optimization') {
+        title.innerHTML = '🎯 Free Optimization // Parameter Sweep Guide';
+        body.innerHTML = `
+            <div style="margin-bottom: 12px; font-weight: bold; color: var(--sleepinglucid-purple);">Module Purpose:</div>
+            <p style="margin-bottom: 12px;">Exhaustive parameter sweep over MA crossover windows to find optimal settings for free-tier data (Yahoo Finance / local CSV).</p>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">How It Works:</div>
+            <ul style="margin-left: 20px; margin-bottom: 12px;">
+                <li><strong>Grid Search</strong> — tests every (fast, slow) pair in the specified range.</li>
+                <li><strong>Real Backtests</strong> — each combo runs the full multi-strategy consensus backtester.</li>
+                <li><strong>Ranked by Sharpe</strong> — results sorted by risk-adjusted returns.</li>
+            </ul>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">Tradovate Compliance:</div>
+            <p>Results are validated against the 25k eval rules: $1,500 daily loss limit, $1,500 trailing drawdown, 40% consistency.</p>
+        `;
     } else if (tabId === 'paid-backtest') {
         title.innerHTML = '💼 Paid Backtester // Data & Strategy Guide';
         body.innerHTML = `
@@ -833,6 +845,20 @@ function showHelp(tabId, event) {
                 <li><strong>VPIN (Volume Toxicity) Arbitrage</strong> — measures order toxicities in real time.</li>
                 <li><strong>CVD (Cumulative Volume Delta) Divergence</strong> — captures volume imbalances before breakouts.</li>
             </ul>
+        `;
+    } else if (tabId === 'paid-optimization') {
+        title.innerHTML = '🚀 Paid Optimization // Premium Parameter Discovery';
+        body.innerHTML = `
+            <div style="margin-bottom: 12px; font-weight: bold; color: var(--sleepinglucid-purple);">Module Purpose:</div>
+            <p style="margin-bottom: 12px;">High-resolution parameter sweep with finer grid steps using Databento tick-level order book data for superior edge discovery.</p>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">How It Works:</div>
+            <ul style="margin-left: 20px; margin-bottom: 12px;">
+                <li><strong>Finer Grid (2-step fast, 5-step slow)</strong> — 5x more parameter combinations than free tier.</li>
+                <li><strong>LOB-Aware Backtest</strong> — can integrate Databento order book data for realistic fills.</li>
+                <li><strong>Starts from Baked Model</strong> — uses free-tier optimal parameters as starting point.</li>
+            </ul>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">Tradovate Compliance:</div>
+            <p>All parameter combos are validated against Tradovate 25k eval constraints before ranking.</p>
         `;
     } else if (tabId === 'live-execution') {
         title.innerHTML = '⚡ Live Execution Gateway // Data & Strategy Guide';

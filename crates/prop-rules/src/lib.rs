@@ -105,26 +105,34 @@ impl PropRulesConfig {
     }
 
     /// Tradovate $25k evaluation configuration for Lucid Trading.
-    /// Rules: max 2 mini or 20 micro contracts, 40% consistency rule, 3 days of profit for payout.
+    ///
+    /// **Eval rules (combined eval + live active):**
+    /// - Max position: 2 mini (ES/NQ) or 20 micro contracts
+    /// - Daily loss limit: $1,500
+    /// - Trailing max drawdown (EOD): $1,500 from peak
+    /// - 40% consistency rule: no single day > 40% of total profit
+    /// - 3 profitable days required for payout eligibility
     pub fn tradovate_25k_eval() -> Self {
         let mut per_symbol_caps = HashMap::new();
-        // ES: max 2 mini or 20 micro (1 mini = 5 micro for position sizing purposes)
-        per_symbol_caps.insert(core_types::Symbol("ES".to_string()), 20); // Allow up to 20 micro contracts
+        // 2 mini = 20 micro equivalents per symbol
+        per_symbol_caps.insert(core_types::Symbol("ES".to_string()), 20);
         per_symbol_caps.insert(core_types::Symbol("NQ".to_string()), 20);
         per_symbol_caps.insert(core_types::Symbol("CL".to_string()), 20);
         per_symbol_caps.insert(core_types::Symbol("GC".to_string()), 20);
+        per_symbol_caps.insert(core_types::Symbol("YM".to_string()), 20);
+        per_symbol_caps.insert(core_types::Symbol("RTY".to_string()), 20);
 
         Self {
             starting_balance: 25_000.0,
-            daily_loss_limit: 500.0, // Typical daily loss limit for 25k eval
-            trailing_drawdown: 1_000.0, // Trailing drawdown
-            trailing_lock_at: 1_000.0, // Floor locks at +$1k profit
-            max_total_contracts: 20, // Max 20 micro contracts total
+            daily_loss_limit: 1_500.0,
+            trailing_drawdown: 1_500.0,
+            trailing_lock_at: 1_500.0,
+            max_total_contracts: 20,
             per_symbol_caps,
             max_orders_per_day: 200,
             fail_closed_on_kill: true,
-            min_consistency_pct: 0.40, // 40% consistency rule
-            profit_days_required: 3, // 3 profitable days for payout
+            min_consistency_pct: 0.40,
+            profit_days_required: 3,
         }
     }
 }
@@ -146,9 +154,9 @@ pub struct PropRules {
     /// Latched kill-switch state. Once true, stays true until external reset.
     kill_active: bool,
     /// Total trading days tracked (for consistency calculation).
-    total_trading_days: i64,
+    pub(crate) total_trading_days: i64,
     /// Number of profitable trading days (for payout eligibility).
-    profitable_days: i64,
+    pub(crate) profitable_days: i64,
 }
 
 impl PropRules {
@@ -487,6 +495,34 @@ mod tests {
 
         let r = rules.check_intent(&intent(1, Side::Buy, 6, &meta.symbol), &risk, &meta);
         assert!(matches!(r, CheckResult::Rejected { reason: RejectReason::PortfolioRisk, .. }));
+    }
+
+    #[test]
+    fn tradovate_25k_eval_config_is_correct() {
+        let cfg = PropRulesConfig::tradovate_25k_eval();
+        assert_eq!(cfg.starting_balance, 25_000.0);
+        assert_eq!(cfg.daily_loss_limit, 1_500.0);
+        assert_eq!(cfg.trailing_drawdown, 1_500.0);
+        assert_eq!(cfg.max_total_contracts, 20);
+        assert_eq!(cfg.min_consistency_pct, 0.40);
+        assert_eq!(cfg.profit_days_required, 3);
+        // ES should be capped at 20 micro
+        assert_eq!(cfg.per_symbol_caps.get(&Symbol("ES".to_string())), Some(&20));
+    }
+
+    #[test]
+    fn payout_eligibility_requires_consistency_and_days() {
+        let cfg = PropRulesConfig::tradovate_25k_eval();
+        let mut rules = PropRules::new(cfg);
+        // Initially not eligible
+        assert!(!rules.payout_eligible());
+        // Simulate 3 profitable days out of 5 total (60% consistency)
+        rules.total_trading_days = 5;
+        rules.profitable_days = 3;
+        assert!(rules.payout_eligible());
+        // Below consistency (1 out of 5 = 20%)
+        rules.profitable_days = 1;
+        assert!(!rules.payout_eligible());
     }
 
     #[test]
