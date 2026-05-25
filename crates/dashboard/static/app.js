@@ -1203,3 +1203,91 @@ function updateClock() {
             String(now.getSeconds()).padStart(2, '0');
     }
 }
+
+// ============================================================
+// Tradovate Gateway Integration
+// ============================================================
+
+function connectTradovate() {
+    const env = document.getElementById('trv-env').value;
+    const logEl = document.getElementById('trv-log');
+    
+    logEl.innerHTML += `<div>[INFO] Attempting to connect to Tradovate (${env})...</div>`;
+    
+    fetch(`/api/tradovate/connect?env=${env}`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                logEl.innerHTML += `<div style="color: #00C853;">[SUCCESS] Authenticated successfully as ${data.auth.name || 'User'}. Token valid until ${data.auth.expirationTime}</div>`;
+                logEl.scrollTop = logEl.scrollHeight;
+                setInterval(pollTradovateStatus, 5000);
+            } else {
+                logEl.innerHTML += `<div style="color: #FF1744;">[ERROR] Auth failed: ${data.error}</div>`;
+            }
+        })
+        .catch(err => {
+            logEl.innerHTML += `<div style="color: #FF1744;">[ERROR] Network error: ${err.message}</div>`;
+        });
+}
+
+function pollTradovateStatus() {
+    fetch('/api/tradovate/status')
+        .then(r => r.json())
+        .then(data => {
+            // Can update UI with balance/positions in future iteration
+        })
+        .catch(() => {});
+}
+
+function tradovatePlaceOrder(side) {
+    const symbol = document.getElementById('trv-order-symbol').value;
+    const qty = document.getElementById('trv-order-qty').value;
+    const logEl = document.getElementById('trv-log');
+    
+    logEl.innerHTML += `<div>[WARN] Order routing is handled by backend. Manual execution interface unavailable in current demo build.</div>`;
+    logEl.scrollTop = logEl.scrollHeight;
+}
+
+function tradovateFlatten() {
+    const logEl = document.getElementById('trv-log');
+    logEl.innerHTML += `<div>[WARN] Flattening positions...</div>`;
+    
+    fetch('/api/tradovate/flatten')
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                logEl.innerHTML += `<div style="color: #00C853;">[SUCCESS] All positions flattened.</div>`;
+            } else {
+                logEl.innerHTML += `<div style="color: #FF1744;">[ERROR] Flatten failed: ${data.error}</div>`;
+            }
+            logEl.scrollTop = logEl.scrollHeight;
+        });
+}
+
+function runTradovateMockTest() {
+    const symbol = document.getElementById('trv-mock-symbol').value;
+    const resultsEl = document.getElementById('trv-mock-results');
+    resultsEl.innerHTML = `<div style="color: #FF9800; font-weight: bold;">Running simulated mock test on ${symbol}...</div>`;
+    
+    fetch(`/api/tradovate/mock-test?symbol=${symbol}`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                const r = data.report;
+                resultsEl.innerHTML = `
+                    <div style="font-size: 14px;">
+                        <div style="color: #00C853; font-weight: bold; font-size: 16px; margin-bottom: 10px;">Simulation Complete (${data.environment})</div>
+                        <div><strong>Symbol:</strong> ${symbol}</div>
+                        <div><strong>Fills:</strong> ${r.fills || 0}</div>
+                        <div><strong>Realized PnL:</strong> $${(r.realized_pnl || 0).toFixed(2)}</div>
+                        <div><strong>Max Drawdown:</strong> $${(r.max_drawdown || 0).toFixed(2)}</div>
+                    </div>
+                `;
+            } else {
+                resultsEl.innerHTML = `<div style="color: #FF1744;">[ERROR] Mock test failed: ${data.error}</div>`;
+            }
+        })
+        .catch(err => {
+            resultsEl.innerHTML = `<div style="color: #FF1744;">[ERROR] Network error: ${err.message}</div>`;
+        });
+}

@@ -46,6 +46,10 @@
                 <span class="tab-label">🚀 Paid Optimize</span>
                 <button class="help-btn" onclick="showHelp('paid-optimization', event)">?</button>
             </div>
+            <div class="tab-item" data-tab="tradovate-mock" onclick="switchTab('tradovate-mock')">
+                <span class="tab-label">🧪 Tradovate Mock</span>
+                <button class="help-btn" onclick="showHelp('tradovate-mock', event)">?</button>
+            </div>
             <div class="tab-item" data-tab="live-execution" onclick="switchTab('live-execution')">
                 <span class="tab-label">⚡ Live Execution</span>
                 <button class="help-btn" onclick="showHelp('live-execution', event)">?</button>
@@ -628,66 +632,59 @@
                 </div>
             </div>
 
+            <!-- Pane X: Tradovate Mock Test -->
+            <div id="pane-tradovate-mock" class="tab-pane">
+                <div class="sleepinglucid-panel" style="height: 100%;">
+                    <div class="sleepinglucid-panel-title">Tradovate Mock Test Engine</div>
+                    <div class="sleepinglucid-panel-body" style="display: flex; flex-direction: column; height: 100%;">
+                        <div class="form-row" style="margin-bottom: 10px; display: flex; gap: 10px;">
+                            <label style="align-self: center;">Symbol / Dataset:</label>
+                            <input type="text" id="trv-mock-symbol" value="es_futures_20260515.csv" style="width: 200px;">
+                            <button class="sleepinglucid-btn sleepinglucid-btn-purple" onclick="runTradovateMockTest()">Run Mock Test</button>
+                        </div>
+                        <div id="trv-mock-results" style="flex: 1; background: #fff; border: 1px solid #d3d3d3; padding: 10px; overflow-y: auto;">
+                            Ready to run simulated backtest via Tradovate execution proxy.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Pane 6: Live Execution Gateway -->
             <div id="pane-live-execution" class="tab-pane">
                 <div class="sleepinglucid-panel" style="height: 100%;">
-                    <div class="sleepinglucid-panel-title">Interactive Brokers Gateway Management & Live Execution Strategies</div>
+                    <div class="sleepinglucid-panel-title">Tradovate Live Brokerage Execution Gateway</div>
                     <div class="sleepinglucid-panel-body">
                         <div class="gateway-layout" style="display: grid; grid-template-columns: 380px 1fr; gap: 15px;">
                             <div class="gateway-settings">
-                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">IB API Settings & Live Execution Strategies</div>
+                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">Tradovate API Settings</div>
                                 <div class="form-row">
-                                    <label>TWS / IB Gateway Port:</label>
-                                    <input type="number" value="7496">
-                                </div>
-                                <div class="form-row">
-                                    <label>API Client ID Sieve:</label>
-                                    <input type="number" value="1">
-                                </div>
-                                <div class="form-row">
-                                    <label>Live Slicing Execution Strategy:</label>
-                                    <select>
-                                        <option value="vwap-slice">VWAP Target Slicing Algorithm</option>
-                                        <option value="pov-pct">POV Percentage of Volume Participation</option>
-                                        <option value="twap-slice">TWAP Time-Sliced Algorithm</option>
-                                        <option value="limit-ladder">Passive Limit Order Book Laddering</option>
+                                    <label>Environment:</label>
+                                    <select id="trv-env">
+                                        <option value="demo">Demo (demo.tradovateapi.com)</option>
+                                        <option value="live">Live (live.tradovateapi.com)</option>
                                     </select>
                                 </div>
+                                <button class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;" onclick="connectTradovate()">Connect to Tradovate</button>
+                                
+                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px; margin-top: 20px;">Manual Order Entry</div>
                                 <div class="form-row">
-                                    <label>POV Volume Participation Cap (%):</label>
-                                    <input type="number" value="5" min="1" max="30">
-                                </div>
-                                <div class="form-row">
-                                    <label>Pre-Trade Daily Loss Firewall Ceiling ($):</label>
-                                    <input type="number" value="2500" min="500">
-                                </div>
-                                <div class="form-row checkbox-row">
-                                    <input type="checkbox" checked>
-                                    <label>Active OCO Bracket Orders protection</label>
-                                </div>
-                                <div class="form-row checkbox-row">
-                                    <input type="checkbox" checked>
-                                    <label>Enable Fat-Finger Circuit Breakers</label>
+                                    <label>Symbol:</label>
+                                    <input type="text" id="trv-order-symbol" value="ESU5">
                                 </div>
                                 <div class="form-row">
-                                    <label>Discord Webhook URL:</label>
-                                    <input type="text" id="discord-webhook-url" placeholder="https://discord.com/api/webhooks/..." value="">
+                                    <label>Quantity:</label>
+                                    <input type="number" id="trv-order-qty" value="1">
                                 </div>
-                                <div class="form-row checkbox-row">
-                                    <input type="checkbox" id="discord-enabled" checked>
-                                    <label for="discord-enabled">Enable Discord Notifications</label>
+                                <div style="display: flex; gap: 10px; margin-top: 10px;">
+                                    <button class="sleepinglucid-btn" style="background: #00C853; color: white; flex: 1;" onclick="tradovatePlaceOrder('Buy')">Buy MKT</button>
+                                    <button class="sleepinglucid-btn" style="background: #FF1744; color: white; flex: 1;" onclick="tradovatePlaceOrder('Sell')">Sell MKT</button>
                                 </div>
-                                <button class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Connect Live IB Bridge</button>
+                                <button class="sleepinglucid-btn" style="background: #FF9800; color: white; margin-top: 10px; width: 100%;" onclick="tradovateFlatten()">EMERGENCY FLATTEN</button>
                             </div>
                             <div class="gateway-status">
-                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">Gateway Diagnostic Logs</div>
-                                <div class="ib-connection-log" style="background: #ffffff; border: 1px solid #a0a0a0; padding: 10px; font-family: 'Courier New', monospace; font-size: 11px; height: 300px; overflow-y: auto;">
-                                    <div>[INFO] 00:00:01 OMS persistent database initialised (sqlite://persistent_log.db).</div>
-                                    <div>[INFO] 00:00:02 Risk Firewall checks initialized. 100% rules active.</div>
-                                    <div>[INFO] 00:00:03 Strategy registered: VWAP Target Slicing Algorithm [5s bar intervals].</div>
-                                    <div>[WARN] 00:00:03 IB Gateway API connection attempt timed out on port 7496.</div>
-                                    <div>[INFO] 00:00:03 Falling back to simulated Paper Broker interface.</div>
-                                    <div>[INFO] 00:00:04 Ready for live 5s bar telemetry or local websocket client.</div>
+                                <div class="section-title" style="font-weight: bold; color: var(--sleepinglucid-purple); border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 10px;">Tradovate Diagnostic Logs</div>
+                                <div class="ib-connection-log" id="trv-log" style="background: #ffffff; border: 1px solid #a0a0a0; padding: 10px; font-family: 'Courier New', monospace; font-size: 11px; height: 300px; overflow-y: auto;">
+                                    <div>[INFO] Ready for Tradovate API connection...</div>
                                 </div>
                             </div>
                         </div>

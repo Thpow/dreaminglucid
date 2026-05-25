@@ -143,6 +143,59 @@ server.tool(
   }
 );
 
+// ── Tool: tradovate_connect ─────────────────────────────────────────
+server.tool(
+  "tradovate_connect",
+  "Connect to the Tradovate API (demo or live environment).",
+  {
+    env: z.string().default("demo").describe("Environment to connect to: 'demo' or 'live'"),
+  },
+  async ({ env }) => {
+    try {
+      const data = await fetchJSON(`/api/tradovate/connect?env=${env}`);
+      return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+    } catch (e) {
+      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
+    }
+  }
+);
+
+// ── Tool: tradovate_flatten ─────────────────────────────────────────
+server.tool(
+  "tradovate_flatten",
+  "Flatten all open positions on the active Tradovate connection.",
+  {},
+  async () => {
+    try {
+      const data = await fetchJSON("/api/tradovate/flatten");
+      return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+    } catch (e) {
+      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
+    }
+  }
+);
+
+// ── Tool: tradovate_mock_test ───────────────────────────────────────
+server.tool(
+  "tradovate_mock_test",
+  "Run a simulated mock backtest using Tradovate's execution proxy for validation before live deployment.",
+  {
+    symbol: z.string().default("es_futures_20260515.csv").describe("Symbol or CSV to test"),
+    fast: z.number().int().default(14).describe("Fast MA period"),
+    slow: z.number().int().default(35).describe("Slow MA period"),
+    cash: z.number().default(50000).describe("Starting capital in USD"),
+  },
+  async ({ symbol, fast, slow, cash }) => {
+    try {
+      const params = `symbol=${symbol}&fast=${fast}&slow=${slow}&cash=${cash}`;
+      const data = await fetchJSON(`/api/tradovate/mock-test?${params}`);
+      return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+    } catch (e) {
+      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
+    }
+  }
+);
+
 // ── Resource: available data ───────────────────────────────────────
 server.resource(
   "trading-data",

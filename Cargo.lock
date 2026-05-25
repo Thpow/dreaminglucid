@@ -433,6 +433,7 @@ dependencies = [
  "strategy-api",
  "tokio",
  "tokio-tungstenite",
+ "tradovate",
  "volume-profile",
 ]
 
@@ -2524,6 +2525,23 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
+]
+
+[[package]]
+name = "tradovate"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "core-types",
+ "event-model",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
 ]
 
 [[package]]

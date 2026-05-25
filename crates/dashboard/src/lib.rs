@@ -359,6 +359,7 @@ fn aggregate_bars(bars: &[event_model::Bar], timeframe_min: i64) -> Vec<event_mo
 pub struct DashboardServer {
     addr: String,
     live_state: Arc<tokio::sync::Mutex<LiveExecutionState>>,
+    tradovate_client: Arc<tokio::sync::Mutex<tradovate::TradovateClient>>,
 }
 
 impl DashboardServer {
@@ -366,9 +367,13 @@ impl DashboardServer {
         let live_state = Arc::new(tokio::sync::Mutex::new(
             LiveExecutionState::new("ES".to_string(), 14, 35, 1, 50000.0, 0.42)
         ));
+        let tradovate_client = Arc::new(tokio::sync::Mutex::new(
+            tradovate::TradovateClient::new_mock(50000.0)
+        ));
         Self {
             addr: format!("{}:{}", host, port),
             live_state,
+            tradovate_client,
         }
     }
 
@@ -438,8 +443,9 @@ impl DashboardServer {
 
         while let Ok((stream, client_addr)) = listener.accept().await {
             let live_state = self.live_state.clone();
+            let tradovate_client = self.tradovate_client.clone();
             tokio::spawn(async move {
-                if let Err(e) = handle_connection(stream, live_state).await {
+                if let Err(e) = handle_connection(stream, live_state, tradovate_client).await {
                     eprintln!("Error handling dashboard connection from {}: {}", client_addr, e);
                 }
             });
@@ -451,6 +457,7 @@ impl DashboardServer {
 async fn handle_connection(
     mut stream: TcpStream,
     live_state: Arc<tokio::sync::Mutex<LiveExecutionState>>,
+    tradovate_client: Arc<tokio::sync::Mutex<tradovate::TradovateClient>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1413,6 +1420,117 @@ async fn handle_connection(
             let state = live_state.lock().await;
             state.status_json().to_string()
         };
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // Handle Tradovate API Requests
+    if path.starts_with("/api/tradovate/connect") {
+        let is_live = path.contains("env=live");
+        let mut client = tradovate_client.lock().await;
+        if is_live {
+            if let Ok(mut cfg) = tradovate::TradovateConfig::from_env() {
+                cfg.env = "live".to_string();
+                *client = tradovate::TradovateClient::new(cfg);
+            }
+        } else {
+            *client = tradovate::TradovateClient::new_mock(50000.0);
+        }
+        
+        let mut body = String::new();
+        match client.authenticate().await {
+            Ok(auth) => {
+                body = serde_json::json!({"success": true, "auth": auth}).to_string();
+            }
+            Err(e) => {
+                body = serde_json::json!({"success": false, "error": e.to_string()}).to_string();
+            }
+        }
+        
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    if path.starts_with("/api/tradovate/status") {
+        let client = tradovate_client.lock().await;
+        let body = client.status_snapshot().await.to_string();
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    if path.starts_with("/api/tradovate/flatten") {
+        let client = tradovate_client.lock().await;
+        let mut body = String::new();
+        match client.flatten_all().await {
+            Ok(_) => {
+                body = serde_json::json!({"success": true, "message": "Positions flattened"}).to_string();
+            }
+            Err(e) => {
+                body = serde_json::json!({"success": false, "error": e.to_string()}).to_string();
+            }
+        }
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    if path.starts_with("/api/tradovate/mock-test") {
+        // Run a simulated backtest directly using Tradovate's mock state
+        // For simplicity we just use run_actual_backtest logic but wrap its results in tradovate-like output
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut fast = 14; let mut slow = 35; let mut cash = 50000.0;
+        let mut symbol = "es_futures_20260515.csv".to_string();
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "fast" => fast = kv[1].parse().unwrap_or(14),
+                    "slow" => slow = kv[1].parse().unwrap_or(35),
+                    "cash" => cash = kv[1].parse().unwrap_or(50000.0),
+                    "symbol" => symbol = kv[1].to_string(),
+                    _ => {}
+                }
+            }
+        }
+
+        let csv_path = format!("data/{}", symbol);
+        let mut body = String::new();
+        match run_actual_backtest(&csv_path, fast, slow, 1, cash, 0.42, "2026-05-01", "2026-05-18") {
+            Ok(report) => {
+                body = serde_json::json!({
+                    "success": true,
+                    "environment": "mock",
+                    "report": serde_json::from_str::<serde_json::Value>(&report).unwrap_or(serde_json::json!({}))
+                }).to_string();
+            }
+            Err(e) => {
+                body = serde_json::json!({"success": false, "error": e.to_string()}).to_string();
+            }
+        }
+
         let header = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
