@@ -20,6 +20,7 @@ window.onload = function() {
     setupCanvas();
     updateClock();
     setInterval(updateClock, 1000);
+    checkFreeLiveOnLoad();
 };
 
 // Canvas Setup
@@ -830,6 +831,23 @@ function showHelp(tabId, event) {
             <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">Tradovate Compliance:</div>
             <p>Results are validated against the 25k eval rules: $1,500 daily loss limit, $1,500 trailing drawdown, 40% consistency.</p>
         `;
+    } else if (tabId === 'free-live') {
+        title.innerHTML = '📡 Free Live Execution // Strategy Guide';
+        body.innerHTML = `
+            <div style="margin-bottom: 12px; font-weight: bold; color: var(--sleepinglucid-purple);">Module Purpose:</div>
+            <p style="margin-bottom: 12px;">Live paper execution of the optimized free model (Trend-Filtered Pullback) with real-time Discord webhook notifications including running daily PnL at multiple confidence thresholds.</p>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">Best Model Configuration:</div>
+            <ul style="margin-left: 20px; margin-bottom: 12px;">
+                <li><strong>Fast MA: 14, Slow MA: 35, Confidence: 0.42</strong> — 96.4% batch pass rate on 1m bars.</li>
+                <li><strong>Exits:</strong> Profit target 1.0×ATR, Stop loss 1.5×ATR, Time exit 25 bars.</li>
+                <li><strong>Post-exit cooldown:</strong> 5 bars minimum between trades.</li>
+            </ul>
+            <div style="margin-bottom: 6px; font-weight: bold; color: var(--sleepinglucid-purple);">Discord Notifications:</div>
+            <ul style="margin-left: 20px;">
+                <li><strong>Per-Fill Alerts</strong> — Entry/exit with trade PnL, daily running PnL, total PnL, and confidence threshold breakdown.</li>
+                <li><strong>3-Hour Summaries</strong> — Periodic performance digest at all confidence levels.</li>
+            </ul>
+        `;
     } else if (tabId === 'paid-backtest') {
         title.innerHTML = '💼 Paid Backtester // Data & Strategy Guide';
         body.innerHTML = `
@@ -890,6 +908,286 @@ window.onclick = function(event) {
     if (event.target === modal) {
         modal.style.display = 'none';
     }
+}
+
+// Run 15m Quick Iteration Test (rapid parameter sweep on aggregated bars)
+function run15mTest(event) {
+    event.preventDefault();
+
+    const output = document.getElementById('backtest-results-output');
+    output.innerHTML = `
+        <div style="padding: 20px; font-family: monospace;">
+            <div style="font-weight: bold; color: #2196F3; margin-bottom: 10px;">[15m Quick Iteration] Aggregating bars and sweeping parameters...</div>
+            <div>[INFO] Loading CSV bars...</div>
+            <div>[INFO] Aggregating to 15-minute candles...</div>
+            <div>[INFO] Running grid search: fast × slow × confidence...</div>
+            <div style="margin-top: 10px; font-weight: bold; color: #888;">This may take 10-30 seconds depending on range size...</div>
+        </div>
+    `;
+
+    const symbol = document.getElementById('test15m-symbol').value;
+    const start_date = document.getElementById('test15m-start').value;
+    const end_date = document.getElementById('test15m-end').value;
+    const fastRange = document.getElementById('test15m-fast').value;
+    const slowRange = document.getElementById('test15m-slow').value;
+    const confRange = document.getElementById('test15m-conf').value;
+    const tf = document.getElementById('test15m-tf').value;
+
+    const fastParts = fastRange.split('-').map(Number);
+    const slowParts = slowRange.split('-').map(Number);
+    const confParts = confRange.split('-').map(Number);
+
+    const url = `/api/test-free-model?symbol=${symbol}&start_date=${start_date}&end_date=${end_date}&fast_min=${fastParts[0]}&fast_max=${fastParts[1]}&slow_min=${slowParts[0]}&slow_max=${slowParts[1]}&confidence_min=${confParts[0]}&confidence_max=${confParts[1]}&timeframe_min=${tf}`;
+
+    fetch(url)
+        .then(response => {
+            if (!response.ok) throw new Error('Failed to run 15m iteration test.');
+            return response.json();
+        })
+        .then(data => {
+            if (data.error) {
+                output.innerHTML = `<div class="premium-badge">Error: ${data.error}</div>`;
+                return;
+            }
+            const best = data.best;
+            let rows = '';
+            data.results.slice(0, 20).forEach((r, i) => {
+                const pnlClass = r.pnl >= 0 ? 'color: #00C853;' : 'color: #FF1744;';
+                const rank = i + 1;
+                rows += `
+                    <tr>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${rank}</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${r.fast}</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${r.slow}</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${(r.confidence * 100).toFixed(0)}%</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee; ${pnlClass} font-weight: bold;">$${r.pnl.toFixed(2)}</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${(r.win_rate * 100).toFixed(1)}%</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${r.profit_factor.toFixed(2)}</td>
+                        <td style="padding: 4px; border-bottom: 1px solid #eee;">${r.trades}</td>
+                    </tr>
+                `;
+            });
+
+            output.innerHTML = `
+                <div style="padding: 15px;">
+                    <div style="font-size: 16px; font-weight: bold; color: #2196F3; margin-bottom: 10px;">⚡ 15m Quick Iteration Results</div>
+                    <div style="margin-bottom: 12px; font-size: 13px; color: #666;">
+                        Timeframe: ${data.timeframe_min}m | Bars tested: ${data.total_bars} | Configs tested: ${data.tested_configs}
+                    </div>
+                    <div style="background: #e3f2fd; padding: 10px; border-radius: 4px; margin-bottom: 15px; font-size: 14px;">
+                        <strong>Best Config:</strong> Fast=${best.fast}, Slow=${best.slow}, Confidence=${(best.confidence * 100).toFixed(0)}% → PnL: <span style="color: ${best.pnl >= 0 ? '#00C853' : '#FF1744'}; font-weight: bold;">$${best.pnl.toFixed(2)}</span>
+                    </div>
+                    <div style="max-height: 400px; overflow-y: auto;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 12px; font-family: monospace;">
+                            <thead>
+                                <tr style="background: #f5f5f5;">
+                                    <th style="padding: 6px; text-align: left;">#</th>
+                                    <th style="padding: 6px; text-align: left;">Fast</th>
+                                    <th style="padding: 6px; text-align: left;">Slow</th>
+                                    <th style="padding: 6px; text-align: left;">Conf</th>
+                                    <th style="padding: 6px; text-align: left;">PnL</th>
+                                    <th style="padding: 6px; text-align: left;">Win%</th>
+                                    <th style="padding: 6px; text-align: left;">PF</th>
+                                    <th style="padding: 6px; text-align: left;">Trades</th>
+                                </tr>
+                            </thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        })
+        .catch(err => {
+            output.innerHTML = `<div class="premium-badge">Failed to run 15m test: ${err.message}</div>`;
+        });
+}
+
+// ============================================================
+// Free Live Execution Controls
+// ============================================================
+let flPollingInterval = null;
+
+function startFreeLive() {
+    const symbol = document.getElementById('fl-symbol').value;
+    const fast = document.getElementById('fl-fast').value;
+    const slow = document.getElementById('fl-slow').value;
+    const confidence = document.getElementById('fl-confidence').value;
+    const qty = document.getElementById('fl-qty').value;
+    const cash = document.getElementById('fl-cash').value;
+    const webhook = encodeURIComponent(document.getElementById('fl-webhook').value);
+
+    const statusEl = document.getElementById('fl-engine-status');
+    statusEl.textContent = 'Starting engine...';
+    statusEl.style.color = '#ff9800';
+
+    const url = `/api/live/start?symbol=${symbol}&fast=${fast}&slow=${slow}&confidence=${confidence}&qty=${qty}&cash=${cash}&webhook_url=${webhook}`;
+
+    fetch(url)
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                statusEl.textContent = 'ENGINE ACTIVE';
+                statusEl.style.color = '#00C853';
+                document.getElementById('fl-start-btn').disabled = true;
+                document.getElementById('fl-stop-btn').disabled = false;
+                // Start polling status
+                if (flPollingInterval) clearInterval(flPollingInterval);
+                flPollingInterval = setInterval(pollFreeLiveStatus, 2000);
+                pollFreeLiveStatus();
+            } else {
+                statusEl.textContent = 'Failed to start: ' + (data.error || 'unknown');
+                statusEl.style.color = '#e53e3e';
+            }
+        })
+        .catch(err => {
+            statusEl.textContent = 'Error: ' + err.message;
+            statusEl.style.color = '#e53e3e';
+        });
+}
+
+function stopFreeLive() {
+    const statusEl = document.getElementById('fl-engine-status');
+    statusEl.textContent = 'Stopping...';
+    statusEl.style.color = '#ff9800';
+
+    fetch('/api/live/stop')
+        .then(r => r.json())
+        .then(data => {
+            statusEl.textContent = 'Engine idle';
+            statusEl.style.color = '#888';
+            document.getElementById('fl-start-btn').disabled = false;
+            document.getElementById('fl-stop-btn').disabled = true;
+            if (flPollingInterval) {
+                clearInterval(flPollingInterval);
+                flPollingInterval = null;
+            }
+        })
+        .catch(err => {
+            statusEl.textContent = 'Error stopping: ' + err.message;
+            statusEl.style.color = '#e53e3e';
+        });
+}
+
+function pollFreeLiveStatus() {
+    fetch('/api/live/status')
+        .then(r => r.json())
+        .then(data => {
+            updateFreeLiveUI(data);
+        })
+        .catch(() => {});
+}
+
+function fmtPnl(val) {
+    const sign = val >= 0 ? '' : '-';
+    return sign + '$' + Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function pnlColor(val) {
+    return val >= 0 ? '#00C853' : '#e53e3e';
+}
+
+function updateFreeLiveUI(data) {
+    // Position
+    const posEl = document.getElementById('fl-pos');
+    if (data.position_qty > 0) {
+        posEl.textContent = 'LONG ' + data.position_qty;
+        posEl.style.color = '#00C853';
+    } else if (data.position_qty < 0) {
+        posEl.textContent = 'SHORT ' + Math.abs(data.position_qty);
+        posEl.style.color = '#e53e3e';
+    } else {
+        posEl.textContent = 'FLAT';
+        posEl.style.color = '#666';
+    }
+
+    // Daily PnL
+    const dailyPnl = data.daily_pnl || 0;
+    const dailyEl = document.getElementById('fl-daily-pnl');
+    dailyEl.textContent = fmtPnl(dailyPnl);
+    dailyEl.style.color = pnlColor(dailyPnl);
+
+    // Total PnL
+    const totalPnl = data.realized_pnl || 0;
+    const totalEl = document.getElementById('fl-total-pnl');
+    totalEl.textContent = fmtPnl(totalPnl);
+    totalEl.style.color = pnlColor(totalPnl);
+
+    // Trades
+    const winRate = data.win_rate ? (data.win_rate * 100).toFixed(0) : '0';
+    document.getElementById('fl-trades').textContent = (data.trade_count || 0) + ' (' + winRate + '%)';
+
+    // Equity
+    const equity = data.equity || 50000;
+    document.getElementById('fl-equity').textContent = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // Drawdown
+    const dd = data.max_drawdown || 0;
+    document.getElementById('fl-drawdown').textContent = fmtPnl(dd);
+
+    // Unrealized
+    const unr = data.unrealized_pnl || 0;
+    const unrEl = document.getElementById('fl-unrealized');
+    unrEl.textContent = fmtPnl(unr);
+    unrEl.style.color = pnlColor(unr);
+
+    // Confidence sims
+    if (data.confidence_sims && data.confidence_sims.length > 0) {
+        const confMap = { 0.3: '30', 0.4: '40', 0.5: '50', 0.6: '60', 0.7: '70', 0.8: '80' };
+        for (const sim of data.confidence_sims) {
+            const pct = Math.round(sim.confidence * 100);
+            const el = document.getElementById('fl-sim-' + pct);
+            if (el) {
+                el.textContent = fmtPnl(sim.pnl);
+                el.style.color = pnlColor(sim.pnl);
+                el.style.fontWeight = 'bold';
+            }
+        }
+    }
+
+    // Daily fills log
+    if (data.daily_fills && data.daily_fills.length > 0) {
+        const logEl = document.getElementById('fl-fills-log');
+        let html = '';
+        data.daily_fills.forEach((fill, i) => {
+            const side = fill.side || '?';
+            const qty = fill.qty || 0;
+            const price = fill.price ? fill.price.toFixed(2) : '?';
+            const pnl = fill.pnl;
+            const sideColor = (side === 'LONG' || side === 'COVER') ? '#00C853' : '#e53e3e';
+            let line = `<div style="margin-bottom: 2px;"><span style="color: ${sideColor}; font-weight: bold;">${side}</span> ${qty} @ ${price}`;
+            if (pnl !== undefined && pnl !== null) {
+                const pColor = pnl >= 0 ? '#00C853' : '#e53e3e';
+                line += ` → <span style="color: ${pColor}; font-weight: bold;">${fmtPnl(pnl)}</span>`;
+            }
+            line += '</div>';
+            html += line;
+        });
+        logEl.innerHTML = html;
+    }
+
+    // Engine status indicator
+    const statusEl = document.getElementById('fl-engine-status');
+    if (data.active) {
+        statusEl.textContent = 'ENGINE ACTIVE';
+        statusEl.style.color = '#00C853';
+        document.getElementById('fl-start-btn').disabled = true;
+        document.getElementById('fl-stop-btn').disabled = false;
+    }
+}
+
+// On page load, check if live is already active
+function checkFreeLiveOnLoad() {
+    fetch('/api/live/status')
+        .then(r => r.json())
+        .then(data => {
+            if (data.active) {
+                updateFreeLiveUI(data);
+                if (!flPollingInterval) {
+                    flPollingInterval = setInterval(pollFreeLiveStatus, 2000);
+                }
+            }
+        })
+        .catch(() => {});
 }
 
 // Clock updates

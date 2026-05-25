@@ -34,6 +34,10 @@
                 <span class="tab-label">🎯 Free Optimize</span>
                 <button class="help-btn" onclick="showHelp('free-optimization', event)">?</button>
             </div>
+            <div class="tab-item" data-tab="free-live" onclick="switchTab('free-live')">
+                <span class="tab-label">📡 Free Live</span>
+                <button class="help-btn" onclick="showHelp('free-live', event)">?</button>
+            </div>
             <div class="tab-item" data-tab="paid-backtest" onclick="switchTab('paid-backtest')">
                 <span class="tab-label">💼 Paid Backtest</span>
                 <button class="help-btn" onclick="showHelp('paid-backtest', event)">?</button>
@@ -230,6 +234,44 @@
                                 </div>
                                 <button type="submit" class="sleepinglucid-btn sleepinglucid-btn-purple" style="margin-top: 15px; width: 100%;">Run Analytical Model</button>
                             </form>
+
+                            <div style="margin-top: 20px; border-top: 1px solid #ddd; padding-top: 15px;">
+                                <div class="sleepinglucid-panel-title" style="font-size: 13px; margin-bottom: 10px;">⚡ 1m Quick Iteration Test</div>
+                                <form id="test-15m-form" onsubmit="run15mTest(event)">
+                                    <div class="form-row">
+                                        <label>Symbol:</label>
+                                        <select id="test15m-symbol">
+                                            <option value="es_futures_20250509.csv">ES (Local CSV)</option>
+                                            <option value="ES=F">ES=F (Yahoo)</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-row">
+                                        <label>Start Date:</label>
+                                        <input type="date" id="test15m-start" value="2026-05-01">
+                                    </div>
+                                    <div class="form-row">
+                                        <label>End Date:</label>
+                                        <input type="date" id="test15m-end" value="2026-05-18">
+                                    </div>
+                                    <div class="form-row">
+                                        <label>Fast MA Range:</label>
+                                        <input type="text" id="test15m-fast" value="5-25" style="width: 100%;">
+                                    </div>
+                                    <div class="form-row">
+                                        <label>Slow MA Range:</label>
+                                        <input type="text" id="test15m-slow" value="20-60" style="width: 100%;">
+                                    </div>
+                                    <div class="form-row">
+                                        <label>Confidence Range:</label>
+                                        <input type="text" id="test15m-conf" value="0.50-0.80" style="width: 100%;">
+                                    </div>
+                                    <div class="form-row">
+                                        <label>Timeframe (min):</label>
+                                        <input type="number" id="test15m-tf" value="1" min="1" max="60">
+                                    </div>
+                                    <button type="submit" class="sleepinglucid-btn" style="margin-top: 10px; width: 100%; background: #2196F3;">Run Quick Iteration</button>
+                                </form>
+                            </div>
                         </div>
                     </div>
 
@@ -308,6 +350,138 @@
                             <div class="sleepinglucid-empty-results">
                                 <div style="font-size: 16px; font-weight: bold; color: var(--sleepinglucid-purple);">No Optimization Run</div>
                                 <div style="margin-top: 5px; color: #666;">Configure parameters and click "Run Optimization" to find optimal strategy parameters.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pane: Free Live Execution -->
+            <div id="pane-free-live" class="tab-pane">
+                <div class="sleepinglucid-layout-backtest">
+                    <!-- Left: Controls -->
+                    <div class="sleepinglucid-panel settings-panel">
+                        <div class="sleepinglucid-panel-title">Free Model Live Execution</div>
+                        <div class="sleepinglucid-panel-body">
+                            <div style="background: #e8f5e9; border: 1px solid #a5d6a7; padding: 8px; margin-bottom: 12px; font-size: 11px;">
+                                <strong>Best Model:</strong> Trend-Filtered Pullback<br>
+                                96.4% batch pass rate (1m bars)
+                            </div>
+                            <div class="form-row">
+                                <label>Symbol:</label>
+                                <select id="fl-symbol">
+                                    <option value="ES">ES (E-mini S&P 500)</option>
+                                    <option value="NQ">NQ (E-mini NASDAQ-100)</option>
+                                    <option value="CL">CL (Crude Oil)</option>
+                                </select>
+                            </div>
+                            <div class="form-row">
+                                <label>Fast MA:</label>
+                                <input type="number" id="fl-fast" value="14" min="2">
+                            </div>
+                            <div class="form-row">
+                                <label>Slow MA:</label>
+                                <input type="number" id="fl-slow" value="35" min="5">
+                            </div>
+                            <div class="form-row">
+                                <label>Confidence Threshold:</label>
+                                <input type="number" id="fl-confidence" value="0.42" min="0.1" max="1.0" step="0.01">
+                            </div>
+                            <div class="form-row">
+                                <label>Qty (Contracts):</label>
+                                <input type="number" id="fl-qty" value="1" min="1">
+                            </div>
+                            <div class="form-row">
+                                <label>Starting Capital ($):</label>
+                                <input type="number" id="fl-cash" value="50000" min="1000">
+                            </div>
+                            <div class="form-row">
+                                <label>Discord Webhook URL:</label>
+                                <input type="text" id="fl-webhook" placeholder="https://discord.com/api/webhooks/..." value="https://discord.com/api/webhooks/1505423837842641018/0E3fC3XzoVmHJCzsOz4JPuhAtsHym8wRYy55JBMmqmsiGQe7_O29LW9y3yx8R2PFs19G" style="font-size: 9px;">
+                            </div>
+                            <div style="display: flex; gap: 8px; margin-top: 12px;">
+                                <button id="fl-start-btn" class="sleepinglucid-btn sleepinglucid-btn-purple" style="flex: 1;" onclick="startFreeLive()">Start Live</button>
+                                <button id="fl-stop-btn" class="sleepinglucid-btn sleepinglucid-btn-red" style="flex: 1;" onclick="stopFreeLive()" disabled>Stop</button>
+                            </div>
+                            <div id="fl-engine-status" style="margin-top: 10px; font-size: 11px; color: #888; text-align: center;">Engine idle</div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Live Status & Trade Log -->
+                    <div class="sleepinglucid-panel results-panel">
+                        <div class="sleepinglucid-panel-title">Free Model Live Dashboard</div>
+                        <div class="sleepinglucid-panel-body results-body" id="fl-results">
+                            <!-- Status Cards Row -->
+                            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 15px;">
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 10px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Position</div>
+                                    <div id="fl-pos" style="font-size: 18px; font-weight: bold; font-family: monospace;">FLAT</div>
+                                </div>
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 10px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Daily PnL</div>
+                                    <div id="fl-daily-pnl" style="font-size: 18px; font-weight: bold; font-family: monospace;">$0.00</div>
+                                </div>
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 10px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Total PnL</div>
+                                    <div id="fl-total-pnl" style="font-size: 18px; font-weight: bold; font-family: monospace;">$0.00</div>
+                                </div>
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 10px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Trades (Win%)</div>
+                                    <div id="fl-trades" style="font-size: 18px; font-weight: bold; font-family: monospace;">0 (0%)</div>
+                                </div>
+                            </div>
+
+                            <!-- Second Row: Equity, Drawdown, Unrealized -->
+                            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 15px;">
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 8px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Equity</div>
+                                    <div id="fl-equity" style="font-size: 14px; font-weight: bold; font-family: monospace;">$50,000.00</div>
+                                </div>
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 8px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Max Drawdown</div>
+                                    <div id="fl-drawdown" style="font-size: 14px; font-weight: bold; font-family: monospace; color: #e53e3e;">$0.00</div>
+                                </div>
+                                <div style="background: #f5f5f5; border: 1px solid #d0d0d0; padding: 8px; text-align: center;">
+                                    <div style="font-size: 10px; color: #888; text-transform: uppercase;">Unrealized PnL</div>
+                                    <div id="fl-unrealized" style="font-size: 14px; font-weight: bold; font-family: monospace;">$0.00</div>
+                                </div>
+                            </div>
+
+                            <!-- Confidence Threshold PnL Breakdown -->
+                            <div style="margin-bottom: 15px;">
+                                <div style="font-weight: bold; color: var(--sleepinglucid-purple); font-size: 12px; border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 8px;">
+                                    Running PnL If Following @ Confidence Threshold
+                                </div>
+                                <div id="fl-conf-sims" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; font-size: 11px;">
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">30%</div><div id="fl-sim-30">$0.00</div>
+                                    </div>
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">40%</div><div id="fl-sim-40">$0.00</div>
+                                    </div>
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">50%</div><div id="fl-sim-50">$0.00</div>
+                                    </div>
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">60%</div><div id="fl-sim-60">$0.00</div>
+                                    </div>
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">70%</div><div id="fl-sim-70">$0.00</div>
+                                    </div>
+                                    <div style="background: #fafafa; border: 1px solid #e0e0e0; padding: 6px; text-align: center;">
+                                        <div style="font-weight: bold;">80%</div><div id="fl-sim-80">$0.00</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Daily Trade Log -->
+                            <div>
+                                <div style="font-weight: bold; color: var(--sleepinglucid-purple); font-size: 12px; border-bottom: 1px solid #d3d3d3; padding-bottom: 3px; margin-bottom: 8px;">
+                                    Today's Fills
+                                </div>
+                                <div id="fl-fills-log" style="max-height: 200px; overflow-y: auto; font-family: 'Courier New', monospace; font-size: 11px; background: #fafbfc; border: 1px solid #e0e0e0; padding: 8px;">
+                                    <div style="color: #888;">No fills yet. Start the engine to begin.</div>
+                                </div>
                             </div>
                         </div>
                     </div>

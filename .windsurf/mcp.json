@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sleepinglucid": {
+      "command": "node",
+      "args": ["mcp-server/index.js"],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "SLEEPINGLUCID_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}

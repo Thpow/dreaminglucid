@@ -40,3 +40,4 @@ chrono         = { workspace = true }
 serde_json    = { workspace = true }
 anyhow        = { workspace = true }
 dashboard     = { workspace = true }
+dotenvy       = "0.15"

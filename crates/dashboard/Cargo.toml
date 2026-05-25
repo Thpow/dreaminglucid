@@ -28,3 +28,4 @@ rand           = { workspace = true }
 chrono         = { workspace = true }
 baked-models   = { workspace = true }
 reqwest        = { workspace = true }
+dotenvy        = "0.15"

@@ -279,6 +279,9 @@ enum Cmd {
 }
 
 fn main() -> Result<()> {
+    // Load secrets from .env file (gitignored)
+    let _ = dotenvy::dotenv();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

@@ -35,6 +35,10 @@ struct LiveExecutionState {
     trades_log: Vec<serde_json::Value>,
     discord_webhook_url: Option<String>,
     recent_bars: Vec<event_model::Bar>,
+    day_start_pnl: f64,
+    day_date: String,
+    daily_fills: Vec<serde_json::Value>,
+    confidence_sims: Vec<(f64, f64)>, // (confidence_level, running_pnl)
 }
 
 impl LiveExecutionState {
@@ -72,6 +76,19 @@ impl LiveExecutionState {
             vwap_cum_pv2: 0.0,
             vwap_count: 0,
             live_regime_snap: None,
+            atr_period: 14,
+            atr_sum: 0.0,
+            atr_prev_close: 0.0,
+            atr_count: 0,
+            atr_value: 0.0,
+            bars_since_signal: 0,
+            flatten_cooldown: 4,
+            entry_price: 0.0,
+            best_price_since_entry: 0.0,
+            trailing_stop_atr_mult: 1.5,
+            prev_fast_above_slow: None,
+            max_hold_bars: 25,
+            bars_in_position: 0,
         };
         Self {
             active: false,
@@ -90,8 +107,12 @@ impl LiveExecutionState {
             max_drawdown: 0.0,
             peak_equity: cash,
             trades_log: Vec::new(),
-            discord_webhook_url: Some("https://discord.com/api/webhooks/1505423837842641018/0E3fC3XzoVmHJCzsOz4JPuhAtsHym8wRYy55JBMmqmsiGQe7_O29LW9y3yx8R2PFs19G".to_string()),
+            discord_webhook_url: None,
             recent_bars: Vec::new(),
+            day_start_pnl: 0.0,
+            day_date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            daily_fills: Vec::new(),
+            confidence_sims: vec![(0.30, 0.0), (0.40, 0.0), (0.50, 0.0), (0.60, 0.0), (0.70, 0.0), (0.80, 0.0)],
         }
     }
 
@@ -104,6 +125,14 @@ impl LiveExecutionState {
         let mut events = Vec::new();
         self.recent_bars.push(*bar);
         let price = bar.close.value();
+
+        // Daily PnL reset: detect new day
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        if today != self.day_date {
+            self.day_start_pnl = self.realized_pnl;
+            self.day_date = today;
+            self.daily_fills.clear();
+        }
 
         // Update live regime
         let snap = self.classifier.on_bar(bar, None);
@@ -127,6 +156,7 @@ impl LiveExecutionState {
             // Simulate fill at market price
             let fill_price = price;
             let fill_qty = intent.qty.value();
+            let tag = intent.client_tag.as_str();
 
             if intent.side == core_types::Side::Buy {
                 if self.position_qty < 0 {
@@ -134,9 +164,16 @@ impl LiveExecutionState {
                     let pnl = (self.entry_price - fill_price) * self.position_qty.abs() as f64;
                     self.realized_pnl += pnl;
                     if pnl > 0.0 { self.wins += 1; }
+                    let exit_type = match tag {
+                        "profit-target" => "TP",
+                        "stop-loss" => "SL",
+                        "time-exit" => "TIME",
+                        _ => "EXIT",
+                    };
                     events.push(serde_json::json!({
                         "type": "FILL",
                         "side": "COVER",
+                        "exit_type": exit_type,
                         "qty": self.position_qty.abs(),
                         "price": fill_price,
                         "pnl": pnl,
@@ -152,6 +189,7 @@ impl LiveExecutionState {
                     events.push(serde_json::json!({
                         "type": "FILL",
                         "side": "LONG",
+                        "exit_type": null,
                         "qty": fill_qty,
                         "price": fill_price,
                         "ts": ts.nanos()
@@ -163,9 +201,16 @@ impl LiveExecutionState {
                     let pnl = (fill_price - self.entry_price) * self.position_qty as f64;
                     self.realized_pnl += pnl;
                     if pnl > 0.0 { self.wins += 1; }
+                    let exit_type = match tag {
+                        "profit-target" => "TP",
+                        "stop-loss" => "SL",
+                        "time-exit" => "TIME",
+                        _ => "EXIT",
+                    };
                     events.push(serde_json::json!({
                         "type": "FILL",
                         "side": "EXIT_LONG",
+                        "exit_type": exit_type,
                         "qty": self.position_qty,
                         "price": fill_price,
                         "pnl": pnl,
@@ -181,6 +226,7 @@ impl LiveExecutionState {
                     events.push(serde_json::json!({
                         "type": "FILL",
                         "side": "SHORT",
+                        "exit_type": null,
                         "qty": fill_qty,
                         "price": fill_price,
                         "ts": ts.nanos()
@@ -202,12 +248,15 @@ impl LiveExecutionState {
         let dd = self.peak_equity - self.equity;
         self.max_drawdown = self.max_drawdown.max(dd);
 
+        let daily_pnl = self.realized_pnl - self.day_start_pnl;
+
         // Add position update event
         events.push(serde_json::json!({
             "type": "POSITION",
             "qty": self.position_qty,
             "unrealized_pnl": self.unrealized_pnl,
             "realized_pnl": self.realized_pnl,
+            "daily_pnl": daily_pnl,
             "equity": self.equity,
             "max_drawdown": self.max_drawdown,
             "trade_count": self.trade_count,
@@ -218,16 +267,27 @@ impl LiveExecutionState {
     }
 
     fn status_json(&self) -> serde_json::Value {
+        let daily_pnl = self.realized_pnl - self.day_start_pnl;
         serde_json::json!({
             "active": self.active,
             "symbol": self.symbol,
             "position_qty": self.position_qty,
             "realized_pnl": self.realized_pnl,
             "unrealized_pnl": self.unrealized_pnl,
+            "daily_pnl": daily_pnl,
             "equity": self.equity,
             "max_drawdown": self.max_drawdown,
             "trade_count": self.trade_count,
             "win_rate": if self.trade_count > 0 { self.wins as f64 / self.trade_count as f64 } else { 0.0 },
+            "model_params": {
+                "fast": self.strategy.fast,
+                "slow": self.strategy.slow,
+                "confidence": self.strategy.confidence_threshold
+            },
+            "confidence_sims": self.confidence_sims.iter().map(|(c, p)| {
+                serde_json::json!({"confidence": c, "pnl": p})
+            }).collect::<Vec<_>>(),
+            "daily_fills": self.daily_fills,
             "trades": self.trades_log
         })
     }
@@ -241,6 +301,60 @@ fn simulate_pnl_at_confidence(bars: &[event_model::Bar], confidence: f64) -> f64
     sim.realized_pnl
 }
 
+/// Aggregate 1-minute bars into higher timeframe bars (e.g. 15m).
+fn aggregate_bars(bars: &[event_model::Bar], timeframe_min: i64) -> Vec<event_model::Bar> {
+    if bars.is_empty() || timeframe_min <= 1 {
+        return bars.to_vec();
+    }
+    let window_ns = timeframe_min * 60 * 1_000_000_000;
+    let mut result = Vec::new();
+    let mut current_window: i64 = bars[0].ts.nanos() / window_ns;
+    let mut open = bars[0].open.value();
+    let mut high = bars[0].high.value();
+    let mut low = bars[0].low.value();
+    let mut close = bars[0].close.value();
+    let mut volume = bars[0].volume;
+    let mut ts = bars[0].ts;
+
+    for bar in bars.iter().skip(1) {
+        let window = bar.ts.nanos() / window_ns;
+        if window == current_window {
+            high = high.max(bar.high.value());
+            low = low.min(bar.low.value());
+            close = bar.close.value();
+            volume += bar.volume;
+        } else {
+            result.push(event_model::Bar {
+                ts,
+                duration_ns: window_ns,
+                open: core_types::Price::new(open),
+                high: core_types::Price::new(high),
+                low: core_types::Price::new(low),
+                close: core_types::Price::new(close),
+                volume,
+            });
+            current_window = window;
+            ts = bar.ts;
+            open = bar.open.value();
+            high = bar.high.value();
+            low = bar.low.value();
+            close = bar.close.value();
+            volume = bar.volume;
+        }
+    }
+    // Push final bar
+    result.push(event_model::Bar {
+        ts,
+        duration_ns: window_ns,
+        open: core_types::Price::new(open),
+        high: core_types::Price::new(high),
+        low: core_types::Price::new(low),
+        close: core_types::Price::new(close),
+        volume,
+    });
+    result
+}
+
 /// High-performance embedded server hosting both Bloomberg UI and WebSocket proxy.
 pub struct DashboardServer {
     addr: String,
@@ -250,7 +364,7 @@ pub struct DashboardServer {
 impl DashboardServer {
     pub fn new(host: &str, port: u16) -> Self {
         let live_state = Arc::new(tokio::sync::Mutex::new(
-            LiveExecutionState::new("ES".to_string(), 10, 30, 1, 50000.0, 0.60)
+            LiveExecutionState::new("ES".to_string(), 14, 35, 1, 50000.0, 0.42)
         ));
         Self {
             addr: format!("{}:{}", host, port),
@@ -260,6 +374,9 @@ impl DashboardServer {
 
     /// Launch dashboard listening task.
     pub async fn run(&self) -> Result<(), Box<dyn std::error::Error>> {
+        // Load secrets from .env file (gitignored)
+        let _ = dotenvy::dotenv();
+
         let listener = TcpListener::bind(&self.addr).await?;
         println!("Dashboard running at http://{}", self.addr);
 
@@ -487,6 +604,28 @@ async fn handle_connection(
                             let exec_events = state.on_bar(&bar, ts);
                             let webhook_url = state.discord_webhook_url.clone();
                             let symbol = state.symbol.clone();
+                            let daily_pnl = state.realized_pnl - state.day_start_pnl;
+                            let total_pnl = state.realized_pnl;
+                            let trade_count = state.trade_count;
+                            let win_rate = if state.trade_count > 0 { state.wins as f64 / state.trade_count as f64 } else { 0.0 };
+                            let conf_sims = state.confidence_sims.clone();
+                            // Track daily fills
+                            for evt in &exec_events {
+                                if let Some(serde_json::Value::String(typ)) = evt.get("type") {
+                                    if typ == "FILL" {
+                                        state.daily_fills.push(evt.clone());
+                                    }
+                                }
+                            }
+                            // Update confidence sims every 60 bars or on fills (throttle for performance)
+                            let has_fill = exec_events.iter().any(|e| e.get("type").and_then(|v| v.as_str()) == Some("FILL"));
+                            if state.recent_bars.len() % 60 == 0 || has_fill {
+                                let bars_snapshot = state.recent_bars.clone();
+                                for sim in &mut state.confidence_sims {
+                                    let pnl_val = simulate_pnl_at_confidence(&bars_snapshot, sim.0);
+                                    sim.1 = pnl_val;
+                                }
+                            }
                             drop(state);
                             for evt in &exec_events {
                                 let exec_msg = Message::Text(evt.to_string());
@@ -500,29 +639,76 @@ async fn handle_connection(
                                     if let Some(serde_json::Value::String(typ)) = evt.get("type") {
                                         if typ == "FILL" {
                                             let side = evt.get("side").and_then(|v| v.as_str()).unwrap_or("UNKNOWN");
+                                            let exit_type = evt.get("exit_type").and_then(|v| v.as_str()).unwrap_or("");
                                             let qty = evt.get("qty").and_then(|v| v.as_f64()).unwrap_or(0.0);
                                             let price = evt.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0);
                                             let pnl = evt.get("pnl").and_then(|v| v.as_f64());
-                                            let color = match side {
-                                                "LONG" | "COVER" => 0x00C853,
-                                                "SHORT" | "EXIT_LONG" => 0xFF1744,
-                                                _ => 0x8c6aab,
+
+                                            // Build title/emoji/color based on event type
+                                            let (title, desc, color) = match (side, exit_type) {
+                                                ("LONG", _) => (
+                                                    format!("🟢 ENTRY — LONG {}", symbol),
+                                                    format!("**BUY** {} contract(s) @ **{:.2}**", qty as i64, price),
+                                                    0x00C853u32,
+                                                ),
+                                                ("SHORT", _) => (
+                                                    format!("🔴 ENTRY — SHORT {}", symbol),
+                                                    format!("**SELL** {} contract(s) @ **{:.2}**", qty as i64, price),
+                                                    0xFF1744u32,
+                                                ),
+                                                (_, "TP") => (
+                                                    format!("✅ TAKE PROFIT — {}", symbol),
+                                                    format!("Closed @ **{:.2}** | PnL: **${:.2}**", price, pnl.unwrap_or(0.0)),
+                                                    0x00C853u32,
+                                                ),
+                                                (_, "SL") => (
+                                                    format!("❌ STOP LOSS — {}", symbol),
+                                                    format!("Closed @ **{:.2}** | Loss: **${:.2}**", price, pnl.unwrap_or(0.0)),
+                                                    0xFF1744u32,
+                                                ),
+                                                (_, "TIME") => (
+                                                    format!("⏰ TIME EXIT — {}", symbol),
+                                                    format!("Closed @ **{:.2}** | PnL: **${:.2}**", price, pnl.unwrap_or(0.0)),
+                                                    0xFF9800u32,
+                                                ),
+                                                _ => (
+                                                    format!("📊 FILL — {} {}", side, symbol),
+                                                    format!("{} @ {:.2}", side, price),
+                                                    0x8c6aab,
+                                                ),
                                             };
+
+                                            let daily_emoji = if daily_pnl >= 0.0 { "🟢" } else { "🔴" };
+                                            let total_emoji = if total_pnl >= 0.0 { "🟢" } else { "🔴" };
+
                                             let mut fields = vec![
-                                                serde_json::json!({"name": "Side", "value": side, "inline": true}),
-                                                serde_json::json!({"name": "Qty", "value": format!("{}", qty), "inline": true}),
+                                                serde_json::json!({"name": "Symbol", "value": symbol, "inline": true}),
+                                                serde_json::json!({"name": "Qty", "value": format!("{} contract(s)", qty as i64), "inline": true}),
                                                 serde_json::json!({"name": "Price", "value": format!("{:.2}", price), "inline": true}),
                                             ];
                                             if let Some(p) = pnl {
-                                                fields.push(serde_json::json!({"name": "PnL", "value": format!("{:.2}", p), "inline": true}));
+                                                let pnl_emoji = if p >= 0.0 { "✅" } else { "❌" };
+                                                fields.push(serde_json::json!({"name": "Trade PnL", "value": format!("{} **${:.2}**", pnl_emoji, p), "inline": true}));
+                                            }
+                                            fields.push(serde_json::json!({"name": "Daily PnL", "value": format!("{} **${:.2}**", daily_emoji, daily_pnl), "inline": true}));
+                                            fields.push(serde_json::json!({"name": "Total PnL", "value": format!("{} **${:.2}**", total_emoji, total_pnl), "inline": true}));
+                                            fields.push(serde_json::json!({"name": "Record", "value": format!("{} trades · **{:.0}% win**", trade_count, win_rate * 100.0), "inline": true}));
+                                            // Confidence threshold PnL breakdown
+                                            let mut conf_str = String::new();
+                                            for (conf, sim_pnl) in &conf_sims {
+                                                let e = if *sim_pnl >= 0.0 { "🟢" } else { "🔴" };
+                                                conf_str.push_str(&format!("`{:.0}%` {} ${:.2}\n", conf * 100.0, e, sim_pnl));
+                                            }
+                                            if !conf_str.is_empty() {
+                                                fields.push(serde_json::json!({"name": "📊 If Following @ Confidence", "value": conf_str, "inline": false}));
                                             }
                                             let embed = serde_json::json!({
                                                 "embeds": [{
-                                                    "title": format!("Live Execution Fill – {}", side),
-                                                    "description": format!("{} {} @ {:.2}", side, symbol, price),
+                                                    "title": title,
+                                                    "description": desc,
                                                     "color": color,
                                                     "fields": fields,
-                                                    "footer": {"text": "SleepingLucid Trading Platform"},
+                                                    "footer": {"text": "SleepingLucid · Trend-Filtered Pullback · f=14 s=35 c=0.42"},
                                                     "timestamp": chrono::Utc::now().to_rfc3339()
                                                 }]
                                             });
@@ -546,6 +732,514 @@ async fn handle_connection(
                 }
             }
         }
+        return Ok(());
+    }
+
+    // ================================================================
+    // AGENT / MCP COMPOUND ENDPOINTS
+    // Single-call endpoints that orchestrate multi-step workflows so
+    // any AI model (including lightweight ones) can get full results.
+    // ================================================================
+
+    // --- Agent: Capabilities / Discovery ---
+    if path.starts_with("/api/agent/capabilities") {
+        let data_dir = std::path::Path::new("data");
+        let mut csv_files: Vec<serde_json::Value> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(data_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let lower = fname.to_lowercase();
+                if lower.ends_with(".csv") && (lower.contains("futures") || lower.contains("es") || lower.contains("nq") || lower.contains("cl") || lower.contains("gc") || lower.contains("ym") || lower.contains("rty")) {
+                    let meta = entry.metadata().ok();
+                    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                    // Quick peek: count lines for bar count
+                    let bar_count = std::fs::read_to_string(entry.path())
+                        .map(|s| s.lines().count().saturating_sub(1))
+                        .unwrap_or(0);
+                    csv_files.push(serde_json::json!({
+                        "filename": fname,
+                        "size_bytes": size,
+                        "approx_bars": bar_count,
+                    }));
+                }
+            }
+        }
+
+        let live_status = {
+            let state = live_state.lock().await;
+            state.status_json()
+        };
+
+        let body = serde_json::json!({
+            "platform": "SleepingLucid Trading Platform",
+            "version": "0.1.0",
+            "best_model": {
+                "name": "Trend-Filtered Pullback",
+                "params": {"fast": 14, "slow": 35, "confidence": 0.42},
+                "timeframe": "1m",
+                "batch_pass_rate": 0.964,
+                "description": "Mean-reversion entries filtered by MA trend direction with profit target/stop loss/time exit"
+            },
+            "available_data": csv_files,
+            "live_execution": {
+                "active": live_status["active"],
+                "symbol": live_status["symbol"],
+            },
+            "tools": [
+                {
+                    "name": "backtest_matrix",
+                    "endpoint": "/api/agent/backtest-matrix",
+                    "description": "Run backtests across all available contracts × multiple confidence thresholds in a single call. Returns a full performance matrix with per-contract, per-confidence PnL, fills, drawdown, and pass rates.",
+                    "params": {
+                        "fast": {"type": "int", "default": 14, "description": "Fast MA period"},
+                        "slow": {"type": "int", "default": 35, "description": "Slow MA period"},
+                        "confidences": {"type": "string", "default": "0.30,0.42,0.50,0.60,0.70,0.80", "description": "Comma-separated confidence thresholds to test"},
+                        "timeframe": {"type": "int", "default": 1, "description": "Bar aggregation in minutes"},
+                        "cash": {"type": "float", "default": 50000.0, "description": "Starting capital"},
+                    }
+                },
+                {
+                    "name": "live_summary",
+                    "endpoint": "/api/agent/live-summary",
+                    "description": "Get full live execution state: position, daily/total PnL, equity, drawdown, confidence sim PnLs, today's fills, model params, trade log.",
+                },
+                {
+                    "name": "single_backtest",
+                    "endpoint": "/api/batch-test",
+                    "description": "Run rolling-window batch robustness test for specific params on all CSV data.",
+                    "params": {
+                        "fast": {"type": "int"}, "slow": {"type": "int"},
+                        "confidence": {"type": "float"}, "timeframe": {"type": "int"}, "cash": {"type": "float"}
+                    }
+                },
+                {
+                    "name": "start_live",
+                    "endpoint": "/api/live/start",
+                    "description": "Start live paper execution with specified params and Discord webhook.",
+                },
+                {
+                    "name": "stop_live",
+                    "endpoint": "/api/live/stop",
+                    "description": "Stop live paper execution.",
+                }
+            ]
+        }).to_string();
+
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // --- Agent: Backtest Matrix (compound) ---
+    // Single call runs all contracts × all confidence levels and returns full matrix
+    if path.starts_with("/api/agent/backtest-matrix") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut fast = 14usize;
+        let mut slow = 35usize;
+        let mut timeframe_min = 1i64;
+        let mut cash = 50000.0;
+        let mut confidences_str = "0.30,0.42,0.50,0.60,0.70,0.80".to_string();
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "fast" => fast = kv[1].parse().unwrap_or(14),
+                    "slow" => slow = kv[1].parse().unwrap_or(35),
+                    "timeframe" => timeframe_min = kv[1].parse().unwrap_or(1),
+                    "cash" => cash = kv[1].parse().unwrap_or(50000.0),
+                    "confidences" => confidences_str = kv[1].to_string(),
+                    _ => {}
+                }
+            }
+        }
+
+        let confidences: Vec<f64> = confidences_str.split(',')
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .collect();
+
+        // Discover CSV files
+        let data_dir = std::path::Path::new("data");
+        let mut csv_files: Vec<String> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(data_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string().to_lowercase();
+                if fname.ends_with(".csv") && (fname.contains("futures") || fname.contains("es") || fname.contains("nq") || fname.contains("cl") || fname.contains("gc") || fname.contains("ym") || fname.contains("rty")) {
+                    csv_files.push(entry.file_name().to_string_lossy().to_string());
+                }
+            }
+        }
+        csv_files.sort();
+
+        let one_hour_ns: i64 = 3600 * 1_000_000_000;
+        let mut matrix: Vec<serde_json::Value> = Vec::new();
+        let mut overall_summary: Vec<serde_json::Value> = Vec::new();
+
+        for &conf in &confidences {
+            let mut total_windows = 0u32;
+            let mut profitable_windows = 0u32;
+            let mut per_file: Vec<serde_json::Value> = Vec::new();
+
+            for csv_file in &csv_files {
+                let csv_path = format!("data/{}", csv_file);
+                let bars = if let Ok(source) = market_data::CsvBarSource::open(&csv_path) {
+                    source.filter_map(Result::ok).collect::<Vec<event_model::Bar>>()
+                } else { continue; };
+                if bars.len() < 30 { continue; }
+
+                let agg_bars = aggregate_bars(&bars, timeframe_min);
+                if agg_bars.len() < 5 { continue; }
+
+                let first_ts = agg_bars.first().unwrap().ts.nanos();
+                let last_ts = agg_bars.last().unwrap().ts.nanos();
+                let span_hours = (last_ts - first_ts) as f64 / one_hour_ns as f64;
+
+                let window_sizes_hours: Vec<(f64, &str)> = if span_hours < 48.0 {
+                    vec![(2.0, "2h"), (4.0, "4h"), (8.0, "8h")]
+                } else if span_hours < 168.0 {
+                    vec![(8.0, "8h"), (24.0, "daily"), (48.0, "2day")]
+                } else {
+                    vec![(24.0, "daily"), (168.0, "weekly"), (720.0, "monthly")]
+                };
+
+                let mut file_windows = 0u32;
+                let mut file_profitable = 0u32;
+                let mut file_pnl_sum = 0.0_f64;
+                let mut file_max_dd = 0.0_f64;
+                let mut file_fills_sum = 0u64;
+
+                for (win_hours, _win_label) in &window_sizes_hours {
+                    let window_ns = (*win_hours * one_hour_ns as f64) as i64;
+                    let step_ns = window_ns / 2;
+                    let mut window_start = first_ts;
+                    while window_start + window_ns <= last_ts + 1 {
+                        let window_end = window_start + window_ns;
+                        let window_bars: Vec<event_model::Bar> = agg_bars.iter()
+                            .filter(|b| { let t = b.ts.nanos(); t >= window_start && t < window_end })
+                            .copied().collect();
+                        if window_bars.len() >= 3 {
+                            if let Ok(json) = run_actual_backtest_bars(&window_bars, fast, slow, 1, cash, conf) {
+                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) {
+                                    let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                                    let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.0);
+                                    let fills = val["fills"].as_u64().unwrap_or(0);
+                                    if fills > 0 {
+                                        file_windows += 1;
+                                        total_windows += 1;
+                                        file_pnl_sum += pnl;
+                                        file_fills_sum += fills;
+                                        file_max_dd = file_max_dd.max(max_dd);
+                                        if pnl > 0.0 { file_profitable += 1; profitable_windows += 1; }
+                                    }
+                                }
+                            }
+                        }
+                        window_start += step_ns;
+                    }
+                }
+
+                // Full dataset test
+                if let Ok(json) = run_actual_backtest_bars(&agg_bars, fast, slow, 1, cash, conf) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) {
+                        let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                        let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.0);
+                        let fills = val["fills"].as_u64().unwrap_or(0);
+                        if fills > 0 {
+                            file_windows += 1; total_windows += 1;
+                            file_pnl_sum += pnl; file_fills_sum += fills;
+                            file_max_dd = file_max_dd.max(max_dd);
+                            if pnl > 0.0 { file_profitable += 1; profitable_windows += 1; }
+                        }
+
+                        per_file.push(serde_json::json!({
+                            "file": csv_file,
+                            "confidence": conf,
+                            "full_dataset_pnl": pnl,
+                            "full_dataset_fills": fills,
+                            "full_dataset_max_dd": max_dd,
+                            "full_dataset_bars": agg_bars.len(),
+                            "rolling_windows_tested": file_windows,
+                            "rolling_windows_profitable": file_profitable,
+                            "rolling_pass_rate": if file_windows > 0 { file_profitable as f64 / file_windows as f64 } else { 0.0 },
+                            "total_fills_across_windows": file_fills_sum,
+                            "worst_drawdown_across_windows": file_max_dd,
+                        }));
+                    }
+                }
+            }
+
+            let pass_rate = if total_windows > 0 { profitable_windows as f64 / total_windows as f64 } else { 0.0 };
+            overall_summary.push(serde_json::json!({
+                "confidence": conf,
+                "total_traded_windows": total_windows,
+                "profitable_windows": profitable_windows,
+                "pass_rate": pass_rate,
+                "passed_95pct": pass_rate >= 0.95,
+            }));
+            matrix.extend(per_file);
+        }
+
+        let body = serde_json::json!({
+            "model": "Trend-Filtered Pullback",
+            "params": {"fast": fast, "slow": slow, "timeframe_min": timeframe_min, "cash": cash},
+            "contracts_tested": csv_files,
+            "confidences_tested": confidences,
+            "summary_by_confidence": overall_summary,
+            "per_contract_detail": matrix,
+        }).to_string();
+
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // --- Agent: Live Summary (compound) ---
+    if path.starts_with("/api/agent/live-summary") {
+        let body = {
+            let state = live_state.lock().await;
+            let status = state.status_json();
+            serde_json::json!({
+                "engine": status,
+                "instructions": "Use /api/live/start?fast=14&slow=35&confidence=0.42&webhook_url=... to start. Use /api/live/stop to stop. Poll this endpoint for updates.",
+            }).to_string()
+        };
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // --- Agent: Session Analysis (compound) ---
+    // Randomly samples N trading sessions per contract, runs each at multiple
+    // confidence levels, and returns avg/best/worst PnL stats.
+    if path.starts_with("/api/agent/session-analysis") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut fast = 14usize;
+        let mut slow = 35usize;
+        let mut timeframe_min = 1i64;
+        let mut cash = 50000.0;
+        let mut sessions_per_file = 10usize;
+        let mut session_bars = 120usize; // 2h of 1m bars
+        let mut confidences_str = "0.30,0.42,0.50,0.60,0.70,0.80".to_string();
+        let mut seed = 42u64;
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "fast" => fast = kv[1].parse().unwrap_or(14),
+                    "slow" => slow = kv[1].parse().unwrap_or(35),
+                    "timeframe" => timeframe_min = kv[1].parse().unwrap_or(1),
+                    "cash" => cash = kv[1].parse().unwrap_or(50000.0),
+                    "sessions" => sessions_per_file = kv[1].parse().unwrap_or(10),
+                    "session_bars" => session_bars = kv[1].parse().unwrap_or(120),
+                    "confidences" => confidences_str = kv[1].to_string(),
+                    "seed" => seed = kv[1].parse().unwrap_or(42),
+                    _ => {}
+                }
+            }
+        }
+
+        let confidences: Vec<f64> = confidences_str.split(',')
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .collect();
+
+        // Discover CSV files
+        let data_dir = std::path::Path::new("data");
+        let mut csv_files: Vec<String> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(data_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string().to_lowercase();
+                if fname.ends_with(".csv") && (fname.contains("futures") || fname.contains("es") || fname.contains("nq") || fname.contains("cl") || fname.contains("gc") || fname.contains("ym") || fname.contains("rty")) {
+                    csv_files.push(entry.file_name().to_string_lossy().to_string());
+                }
+            }
+        }
+        csv_files.sort();
+
+        let mut per_contract: Vec<serde_json::Value> = Vec::new();
+        let mut all_sessions_detail: Vec<serde_json::Value> = Vec::new();
+
+        for csv_file in &csv_files {
+            let csv_path = format!("data/{}", csv_file);
+            let bars = if let Ok(source) = market_data::CsvBarSource::open(&csv_path) {
+                source.filter_map(Result::ok).collect::<Vec<event_model::Bar>>()
+            } else { continue; };
+            if bars.len() < 30 { continue; }
+
+            let agg_bars = aggregate_bars(&bars, timeframe_min);
+            if agg_bars.len() < session_bars { continue; }
+
+            // Generate random non-overlapping session start indices
+            let max_start = agg_bars.len().saturating_sub(session_bars);
+            let mut session_starts: Vec<usize> = Vec::new();
+            // Simple LCG PRNG seeded per-file for reproducibility
+            let file_seed = seed.wrapping_mul(csv_file.len() as u64).wrapping_add(0xDEADBEEF);
+            let mut rng_state = file_seed;
+            let mut attempts = 0;
+            while session_starts.len() < sessions_per_file && attempts < sessions_per_file * 20 {
+                attempts += 1;
+                rng_state = rng_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let idx = (rng_state >> 33) as usize % (max_start + 1);
+                // Check no overlap with existing sessions
+                let overlaps = session_starts.iter().any(|&s| {
+                    (idx >= s && idx < s + session_bars) || (s >= idx && s < idx + session_bars)
+                });
+                if !overlaps {
+                    session_starts.push(idx);
+                }
+            }
+            session_starts.sort();
+
+            let total_available_bars = agg_bars.len();
+            let sessions_sampled = session_starts.len();
+
+            // For each confidence level, run all sessions
+            let mut conf_results: Vec<serde_json::Value> = Vec::new();
+
+            for &conf in &confidences {
+                let mut session_pnls: Vec<f64> = Vec::new();
+                let mut session_fills: Vec<u64> = Vec::new();
+                let mut session_details: Vec<serde_json::Value> = Vec::new();
+
+                for (session_idx, &start) in session_starts.iter().enumerate() {
+                    let end = (start + session_bars).min(agg_bars.len());
+                    let window: Vec<event_model::Bar> = agg_bars[start..end].to_vec();
+
+                    if window.len() < 3 { continue; }
+
+                    match run_actual_backtest_bars(&window, fast, slow, 1, cash, conf) {
+                        Ok(json_str) => {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json_str) {
+                                let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                                let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.0);
+                                let fills = val["fills"].as_u64().unwrap_or(0);
+
+                                // Compute wins from trades array
+                                let mut wins = 0u64;
+                                if let Some(trades) = val["trades"].as_array() {
+                                    for t in trades {
+                                        if let Some(p) = t["pnl"].as_f64() {
+                                            if p > 0.0 { wins += 1; }
+                                        }
+                                    }
+                                }
+
+                                session_pnls.push(pnl);
+                                session_fills.push(fills);
+
+                                let detail = serde_json::json!({
+                                    "file": csv_file,
+                                    "confidence": conf,
+                                    "session": session_idx + 1,
+                                    "bar_range": format!("{}-{}", start, end),
+                                    "bars": window.len(),
+                                    "pnl": pnl,
+                                    "fills": fills,
+                                    "wins": wins,
+                                    "max_dd": max_dd,
+                                });
+                                session_details.push(detail.clone());
+                                all_sessions_detail.push(detail);
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+
+                // Compute stats
+                let n = session_pnls.len();
+                let avg_pnl = if n > 0 { session_pnls.iter().sum::<f64>() / n as f64 } else { 0.0 };
+                let best_pnl = session_pnls.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let worst_pnl = session_pnls.iter().cloned().fold(f64::INFINITY, f64::min);
+                let total_fills: u64 = session_fills.iter().sum();
+                let avg_fills = if n > 0 { total_fills as f64 / n as f64 } else { 0.0 };
+                let profitable = session_pnls.iter().filter(|&&p| p > 0.0).count();
+                let losing = session_pnls.iter().filter(|&&p| p < 0.0).count();
+                let flat = session_pnls.iter().filter(|&&p| p == 0.0).count();
+                let median_pnl = if n > 0 {
+                    let mut sorted = session_pnls.clone();
+                    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    if n % 2 == 0 { (sorted[n/2 - 1] + sorted[n/2]) / 2.0 } else { sorted[n/2] }
+                } else { 0.0 };
+
+                // Find best and worst session details
+                let best_session = session_details.iter()
+                    .max_by(|a, b| {
+                        let pa = a["pnl"].as_f64().unwrap_or(0.0);
+                        let pb = b["pnl"].as_f64().unwrap_or(0.0);
+                        pa.partial_cmp(&pb).unwrap()
+                    });
+                let worst_session = session_details.iter()
+                    .min_by(|a, b| {
+                        let pa = a["pnl"].as_f64().unwrap_or(0.0);
+                        let pb = b["pnl"].as_f64().unwrap_or(0.0);
+                        pa.partial_cmp(&pb).unwrap()
+                    });
+
+                conf_results.push(serde_json::json!({
+                    "confidence": conf,
+                    "sessions_tested": n,
+                    "avg_pnl": avg_pnl,
+                    "median_pnl": median_pnl,
+                    "best_session_pnl": if best_pnl.is_finite() { best_pnl } else { 0.0 },
+                    "worst_session_pnl": if worst_pnl.is_finite() { worst_pnl } else { 0.0 },
+                    "best_session": best_session,
+                    "worst_session": worst_session,
+                    "profitable_sessions": profitable,
+                    "losing_sessions": losing,
+                    "flat_sessions": flat,
+                    "win_rate": if n > 0 { profitable as f64 / n as f64 } else { 0.0 },
+                    "avg_fills_per_session": avg_fills,
+                    "total_fills": total_fills,
+                }));
+            }
+
+            per_contract.push(serde_json::json!({
+                "file": csv_file,
+                "total_bars": total_available_bars,
+                "sessions_sampled": sessions_sampled,
+                "session_size_bars": session_bars,
+                "session_size_approx": format!("{}h {}m", session_bars / 60, session_bars % 60),
+                "results_by_confidence": conf_results,
+            }));
+        }
+
+        let body = serde_json::json!({
+            "model": "Trend-Filtered Pullback",
+            "params": {"fast": fast, "slow": slow, "timeframe_min": timeframe_min, "cash": cash},
+            "session_config": {
+                "sessions_per_contract": sessions_per_file,
+                "session_bars": session_bars,
+                "selection": "random non-overlapping (seeded)",
+                "seed": seed,
+            },
+            "confidences_tested": confidences,
+            "contracts": per_contract,
+            "all_session_details": all_sessions_detail,
+        }).to_string();
+
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
         return Ok(());
     }
 
@@ -653,22 +1347,22 @@ async fn handle_connection(
     // Handle Live Execution API
     if path.starts_with("/api/live/start") {
         let query_str = path.split('?').nth(1).unwrap_or("");
-        let mut fast = 10usize;
-        let mut slow = 30usize;
+        let mut fast = 14usize;
+        let mut slow = 35usize;
         let mut qty = 1i64;
         let mut cash = 50000.0;
-        let mut confidence = 0.60;
+        let mut confidence = 0.42;
         let mut symbol = "ES".to_string();
-        let mut webhook_url = "https://discord.com/api/webhooks/1505423837842641018/0E3fC3XzoVmHJCzsOz4JPuhAtsHym8wRYy55JBMmqmsiGQe7_O29LW9y3yx8R2PFs19G".to_string();
+        let mut webhook_url = String::new();
         for pair in query_str.split('&') {
             let kv: Vec<&str> = pair.split('=').collect();
             if kv.len() == 2 {
                 match kv[0] {
-                    "fast" => fast = kv[1].parse().unwrap_or(10),
-                    "slow" => slow = kv[1].parse().unwrap_or(30),
+                    "fast" => fast = kv[1].parse().unwrap_or(14),
+                    "slow" => slow = kv[1].parse().unwrap_or(35),
                     "qty" => qty = kv[1].parse().unwrap_or(1),
                     "cash" => cash = kv[1].parse().unwrap_or(50000.0),
-                    "confidence" => confidence = kv[1].parse().unwrap_or(0.60),
+                    "confidence" => confidence = kv[1].parse().unwrap_or(0.42),
                     "symbol" => symbol = kv[1].to_string(),
                     "webhook_url" => webhook_url = kv[1].to_string(),
                     _ => {}
@@ -679,7 +1373,12 @@ async fn handle_connection(
             let mut state = live_state.lock().await;
             state.reset(fast, slow, qty, cash, confidence);
             state.symbol = symbol;
-            state.discord_webhook_url = Some(webhook_url);
+            let effective_webhook = if !webhook_url.is_empty() {
+                Some(webhook_url)
+            } else {
+                std::env::var("DISCORD_WEBHOOK_URL").ok()
+            };
+            state.discord_webhook_url = effective_webhook;
             state.active = true;
         }
         let body = serde_json::json!({"success": true, "message": "Live execution started"}).to_string();
@@ -714,6 +1413,330 @@ async fn handle_connection(
             let state = live_state.lock().await;
             state.status_json().to_string()
         };
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // --- Batch Robustness Test: rolling weekly + monthly windows across all futures CSVs ---
+    if path.starts_with("/api/batch-test") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut fast = 8usize;
+        let mut slow = 21usize;
+        let mut confidence = 0.55_f64;
+        let mut timeframe_min = 1i64;
+        let mut cash = 50000.0;
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "fast" => fast = kv[1].parse().unwrap_or(8),
+                    "slow" => slow = kv[1].parse().unwrap_or(21),
+                    "confidence" => confidence = kv[1].parse().unwrap_or(0.55),
+                    "timeframe" => timeframe_min = kv[1].parse().unwrap_or(1),
+                    "cash" => cash = kv[1].parse().unwrap_or(50000.0),
+                    _ => {}
+                }
+            }
+        }
+
+        // Discover all tradeable CSV files in data/
+        let data_dir = std::path::Path::new("data");
+        let mut csv_files: Vec<String> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(data_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string().to_lowercase();
+                if fname.ends_with(".csv") && (fname.contains("futures") || fname.contains("es") || fname.contains("nq") || fname.contains("cl") || fname.contains("gc") || fname.contains("ym") || fname.contains("rty")) {
+                    csv_files.push(entry.file_name().to_string_lossy().to_string());
+                }
+            }
+        }
+        csv_files.sort();
+
+        let one_hour_ns: i64 = 3600 * 1_000_000_000;
+        let mut all_windows: Vec<serde_json::Value> = Vec::new();
+        let mut total_windows = 0u32;
+        let mut profitable_windows = 0u32;
+        let mut zero_trade_windows = 0u32;
+        let mut losing_windows = 0u32;
+
+        for csv_file in &csv_files {
+            let csv_path = format!("data/{}", csv_file);
+            let bars = if let Ok(source) = market_data::CsvBarSource::open(&csv_path) {
+                source.filter_map(Result::ok).collect::<Vec<event_model::Bar>>()
+            } else {
+                continue;
+            };
+            if bars.len() < 30 { continue; }
+
+            let agg_bars = aggregate_bars(&bars, timeframe_min);
+            if agg_bars.len() < 5 { continue; }
+
+            let first_ts = agg_bars.first().unwrap().ts.nanos();
+            let last_ts = agg_bars.last().unwrap().ts.nanos();
+            let span_hours = (last_ts - first_ts) as f64 / one_hour_ns as f64;
+
+            // Adaptive window sizes based on data span
+            // Short data (<48h): use 2h, 4h, 8h windows
+            // Medium data (48h-168h): use 8h, 24h windows
+            // Long data (>168h/1wk): use 24h, 168h (weekly), 720h (monthly) windows
+            let window_sizes_hours: Vec<(f64, &str)> = if span_hours < 48.0 {
+                vec![(2.0, "2h"), (4.0, "4h"), (8.0, "8h")]
+            } else if span_hours < 168.0 {
+                vec![(8.0, "8h"), (24.0, "daily"), (48.0, "2day")]
+            } else {
+                vec![(24.0, "daily"), (168.0, "weekly"), (720.0, "monthly")]
+            };
+
+            for (win_hours, win_label) in &window_sizes_hours {
+                let window_ns = (*win_hours * one_hour_ns as f64) as i64;
+                let step_ns = window_ns / 2; // 50% overlap
+
+                let mut window_start = first_ts;
+                while window_start + window_ns <= last_ts + 1 {
+                    let window_end = window_start + window_ns;
+                    let window_bars: Vec<event_model::Bar> = agg_bars.iter()
+                        .filter(|b| { let t = b.ts.nanos(); t >= window_start && t < window_end })
+                        .copied()
+                        .collect();
+
+                    if window_bars.len() >= 3 {
+                        if let Ok(json) = run_actual_backtest_bars(&window_bars, fast, slow, 1, cash, confidence) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) {
+                                let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                                let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.0);
+                                let fills = val["fills"].as_u64().unwrap_or(0);
+                                let traded = fills > 0;
+                                let profitable = traded && pnl > 0.0;
+                                if traded { total_windows += 1; }
+                                else { zero_trade_windows += 1; }
+                                if profitable { profitable_windows += 1; }
+                                else if traded { losing_windows += 1; }
+                                all_windows.push(serde_json::json!({
+                                    "file": csv_file,
+                                    "type": win_label,
+                                    "bars": window_bars.len(),
+                                    "fills": fills,
+                                    "pnl": pnl,
+                                    "max_dd": max_dd,
+                                    "profitable": profitable,
+                                }));
+                            }
+                        }
+                    }
+                    window_start += step_ns;
+                }
+            }
+
+            // Always test the full dataset as well
+            if let Ok(json) = run_actual_backtest_bars(&agg_bars, fast, slow, 1, cash, confidence) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) {
+                    let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                    let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.0);
+                    let fills = val["fills"].as_u64().unwrap_or(0);
+                    let traded = fills > 0;
+                    let profitable = traded && pnl > 0.0;
+                    if traded { total_windows += 1; }
+                    else { zero_trade_windows += 1; }
+                    if profitable { profitable_windows += 1; }
+                    else if traded { losing_windows += 1; }
+                    all_windows.push(serde_json::json!({
+                        "file": csv_file,
+                        "type": "full",
+                        "bars": agg_bars.len(),
+                        "fills": fills,
+                        "pnl": pnl,
+                        "max_dd": max_dd,
+                        "profitable": profitable,
+                    }));
+                }
+            }
+        }
+
+        let pass_rate = if total_windows > 0 { profitable_windows as f64 / total_windows as f64 } else { 0.0 };
+
+        let body = serde_json::json!({
+            "params": {
+                "fast": fast,
+                "slow": slow,
+                "confidence": confidence,
+                "timeframe_min": timeframe_min,
+            },
+            "csv_files_tested": csv_files.len(),
+            "total_traded_windows": total_windows,
+            "profitable_windows": profitable_windows,
+            "losing_windows": losing_windows,
+            "zero_trade_windows": zero_trade_windows,
+            "pass_rate": pass_rate,
+            "target_rate": 0.95,
+            "passed": pass_rate >= 0.95,
+            "windows": all_windows,
+        }).to_string();
+
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    // --- 15m Quick Iteration Test Harness (Free Model) ---
+    if path.starts_with("/api/test-free-model") {
+        let query_str = path.split('?').nth(1).unwrap_or("");
+        let mut symbol = "es_futures_20250509.csv".to_string();
+        let mut start_date_str = "2026-05-01".to_string();
+        let mut end_date_str = "2026-05-18".to_string();
+        let mut fast_min = 5usize;
+        let mut fast_max = 25usize;
+        let mut slow_min = 20usize;
+        let mut slow_max = 60usize;
+        let mut confidence_min = 0.50_f64;
+        let mut confidence_max = 0.80_f64;
+        let mut confidence_step = 0.10_f64;
+        let mut timeframe_min = 1i64;
+        let mut cash = 50000.0;
+
+        for pair in query_str.split('&') {
+            let kv: Vec<&str> = pair.split('=').collect();
+            if kv.len() == 2 {
+                match kv[0] {
+                    "symbol" => symbol = kv[1].to_string(),
+                    "start_date" => start_date_str = kv[1].to_string(),
+                    "end_date" => end_date_str = kv[1].to_string(),
+                    "fast_min" => fast_min = kv[1].parse().unwrap_or(5),
+                    "fast_max" => fast_max = kv[1].parse().unwrap_or(25),
+                    "slow_min" => slow_min = kv[1].parse().unwrap_or(20),
+                    "slow_max" => slow_max = kv[1].parse().unwrap_or(60),
+                    "confidence_min" => confidence_min = kv[1].parse().unwrap_or(0.50),
+                    "confidence_max" => confidence_max = kv[1].parse().unwrap_or(0.80),
+                    "confidence_step" => confidence_step = kv[1].parse().unwrap_or(0.10),
+                    "timeframe_min" => timeframe_min = kv[1].parse().unwrap_or(1),
+                    "cash" => cash = kv[1].parse().unwrap_or(50000.0),
+                    _ => {}
+                }
+            }
+        }
+
+        let csv_path = format!("data/{}", symbol);
+        let bars = if let Ok(source) = market_data::CsvBarSource::open(&csv_path) {
+            source.filter_map(Result::ok).collect::<Vec<event_model::Bar>>()
+        } else {
+            Vec::new()
+        };
+
+        if bars.is_empty() {
+            let body = serde_json::json!({"error": "No CSV data found"}).to_string();
+            let header = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).await?;
+            stream.write_all(body.as_bytes()).await?;
+            stream.flush().await?;
+            return Ok(());
+        }
+
+        let start_ts = chrono::NaiveDate::parse_from_str(&start_date_str, "%Y-%m-%d")
+            .ok()
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .map(|dt| dt.and_utc().timestamp_nanos_opt().unwrap_or(0))
+            .unwrap_or(0);
+        let end_ts = chrono::NaiveDate::parse_from_str(&end_date_str, "%Y-%m-%d")
+            .ok()
+            .and_then(|d| d.and_hms_opt(23, 59, 59))
+            .map(|dt| dt.and_utc().timestamp_nanos_opt().unwrap_or(i64::MAX))
+            .unwrap_or(i64::MAX);
+
+        let filtered: Vec<event_model::Bar> = bars.into_iter()
+            .filter(|b| { let t = b.ts.nanos(); t >= start_ts && t <= end_ts })
+            .collect();
+
+        let agg_bars = aggregate_bars(&filtered, timeframe_min);
+
+        // Grid search: fast × slow × confidence
+        let mut results = Vec::new();
+        let mut best_pnl = f64::NEG_INFINITY;
+        let mut best_params = (0usize, 0usize, 0.0f64);
+
+        for fast in (fast_min..=fast_max).step_by(2) {
+            for slow in (slow_min..=slow_max).step_by(3) {
+                if fast >= slow { continue; }
+                let mut conf = confidence_min;
+                while conf <= confidence_max + 1e-9 {
+                    match run_actual_backtest_bars(&agg_bars, fast, slow, 1, cash, conf) {
+                        Ok(report_json) => {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&report_json) {
+                                let pnl = val["realized_pnl"].as_f64().unwrap_or(0.0);
+                                let max_dd = val["max_drawdown"].as_f64().unwrap_or(0.01);
+                                let fills = val["fills"].as_u64().unwrap_or(0);
+                                // Compute wins and profit factor from trades array
+                                let mut wins = 0u64;
+                                let mut total_profit = 0.0_f64;
+                                let mut total_loss = 0.0_f64;
+                                if let Some(trades) = val["trades"].as_array() {
+                                    for t in trades {
+                                        if let Some(p) = t["pnl"].as_f64() {
+                                            if p > 0.0 { wins += 1; total_profit += p; }
+                                            else { total_loss += p.abs(); }
+                                        }
+                                    }
+                                }
+                                let win_rate = if fills > 0 { wins as f64 / fills as f64 } else { 0.0 };
+                                let profit_factor = if total_loss > 0.0 { total_profit / total_loss } else { 0.0 };
+
+                                if pnl > best_pnl {
+                                    best_pnl = pnl;
+                                    best_params = (fast, slow, conf);
+                                }
+
+                                results.push(serde_json::json!({
+                                    "fast": fast,
+                                    "slow": slow,
+                                    "confidence": conf,
+                                    "pnl": pnl,
+                                    "max_dd": max_dd,
+                                    "win_rate": win_rate,
+                                    "trades": fills,
+                                    "profit_factor": profit_factor
+                                }));
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                    conf += confidence_step;
+                }
+            }
+        }
+
+        // Sort by PnL descending
+        results.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+            let pa = a["pnl"].as_f64().unwrap_or(0.0);
+            let pb = b["pnl"].as_f64().unwrap_or(0.0);
+            pb.partial_cmp(&pa).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let body = serde_json::json!({
+            "timeframe_min": timeframe_min,
+            "total_bars": agg_bars.len(),
+            "tested_configs": results.len(),
+            "best": {
+                "fast": best_params.0,
+                "slow": best_params.1,
+                "confidence": best_params.2,
+                "pnl": best_pnl
+            },
+            "results": results
+        }).to_string();
+
         let header = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -1224,6 +2247,24 @@ struct MultiStrategyConsensusStrategy {
     vwap_count: usize,
     // Live execution: current regime snapshot
     live_regime_snap: Option<regime_filter::RegimeSnapshot>,
+    // ATR state for adaptive thresholds
+    atr_period: usize,
+    atr_sum: f64,
+    atr_prev_close: f64,
+    atr_count: usize,
+    atr_value: f64,
+    // Anti-churn: bars since last signal
+    bars_since_signal: usize,
+    flatten_cooldown: usize,
+    // Trailing stop
+    entry_price: f64,
+    best_price_since_entry: f64,
+    trailing_stop_atr_mult: f64,
+    // Previous MA cross state for crossover detection
+    prev_fast_above_slow: Option<bool>,
+    // Time-based exit: max bars to hold a position
+    max_hold_bars: usize,
+    bars_in_position: usize,
 }
 
 impl strategy_api::Strategy for MultiStrategyConsensusStrategy {
@@ -1254,8 +2295,29 @@ impl strategy_api::Strategy for MultiStrategyConsensusStrategy {
             self.slow_ma_acc = slow_alpha * price + (1.0 - slow_alpha) * self.slow_ma_acc;
         }
 
-        // first 25 seconds of session = 5 bars
-        if self.bar_count <= 5 {
+        // ATR calculation (true range)
+        let tr = if self.atr_count == 0 {
+            bar.high.value() - bar.low.value()
+        } else {
+            let hl = bar.high.value() - bar.low.value();
+            let hc = (bar.high.value() - self.atr_prev_close).abs();
+            let lc = (bar.low.value() - self.atr_prev_close).abs();
+            hl.max(hc).max(lc)
+        };
+        self.atr_prev_close = price;
+        self.atr_count += 1;
+        if self.atr_count <= self.atr_period {
+            self.atr_sum += tr;
+            if self.atr_count == self.atr_period {
+                self.atr_value = self.atr_sum / self.atr_period as f64;
+            }
+        } else {
+            self.atr_value = (self.atr_value * (self.atr_period - 1) as f64 + tr) / self.atr_period as f64;
+        }
+
+        // ORB: first ~30 minutes scaled by bar duration (e.g. 2 bars for 15m)
+        let orb_bars = (30.max(self.fast)).min(10);
+        if self.bar_count <= orb_bars {
             self.orb_high = self.orb_high.max(bar.high.value());
             self.orb_low = self.orb_low.min(bar.low.value());
         }
@@ -1330,151 +2392,199 @@ impl strategy_api::Strategy for MultiStrategyConsensusStrategy {
             return;
         }
 
-        // ---- Voting system: 7 sub-strategies, weights sum to 100 ----
-        let mut buy_votes = 0.0;
-        let mut sell_votes = 0.0;
+        // Use ATR for adaptive thresholds (fallback to 0.5 for 1m bars)
+        let atr = if self.atr_value > 0.0 { self.atr_value } else { 0.5 };
 
-        // Strategy 1: Moving Average Crossover (20%)
-        if self.fast_ma_acc > self.slow_ma_acc {
-            buy_votes += 20.0;
-        } else if self.fast_ma_acc < self.slow_ma_acc {
-            sell_votes += 20.0;
-        }
-
-        // Strategy 2: VWAP Mean Reversion (15%)
-        let vwap = self.volume_profile.vwap().unwrap_or(price);
-        if price < vwap - 10.0 {
-            buy_votes += 15.0;
-        } else if price > vwap + 10.0 {
-            sell_votes += 15.0;
-        }
-
-        // Strategy 3: Volume Profile POC (15%)
-        let poc = self.volume_profile.point_of_control().map(|(p, _)| p).unwrap_or(price);
-        if price > poc {
-            buy_votes += 15.0;
-        } else if price < poc {
-            sell_votes += 15.0;
-        }
-
-        // Strategy 4: Opening Range Breakout (10%)
-        if self.orb_high > self.orb_low {
-            if price > self.orb_high {
-                buy_votes += 10.0;
-            } else if price < self.orb_low {
-                sell_votes += 10.0;
-            }
-        }
-
-        // Strategy 5: RSI Mean Reversion (15%)
-        if let Some(rsi) = rsi_val {
-            if rsi < 30.0 {
-                buy_votes += 15.0;
-            } else if rsi > 70.0 {
-                sell_votes += 15.0;
-            }
-        }
-
-        // Strategy 6: Bollinger Band Breakout (15%)
-        if let Some((_lower, _middle, upper)) = bb_bands {
-            if price > upper {
-                buy_votes += 15.0;
-            } else if price < _lower {
-                sell_votes += 15.0;
-            }
-        }
-
-        // Strategy 7: VWAP Deviation z-score (10%)
-        if let Some(z) = vwap_z {
-            if z < -1.5 {
-                buy_votes += 10.0;
-            } else if z > 1.5 {
-                sell_votes += 10.0;
-            }
-        }
-
-        // Regime Filter gating (Chop reduction)
-        if let Some(s) = snap {
-            if s.regime == regime_filter::MarketRegime::Inactive || s.regime == regime_filter::MarketRegime::Chop {
-                buy_votes *= 0.5;
-                sell_votes *= 0.5;
-            }
-        }
-
-        let total_conf_buy = buy_votes / 100.0;
-        let total_conf_sell = sell_votes / 100.0;
+        // Track MA cross state for trend
+        let fast_above_slow = self.fast_ma_acc > self.slow_ma_acc;
+        self.prev_fast_above_slow = Some(fast_above_slow);
 
         let has_long = self.current_position_qty > 0;
         let has_short = self.current_position_qty < 0;
 
-        if total_conf_buy >= self.confidence_threshold {
-            if !has_long {
-                if has_short {
-                    out.push(event_model::OrderIntent {
-                        ts: bar.ts,
-                        strategy: self.strategy_id.clone(),
-                        symbol: core_types::Symbol(self.symbol.clone()),
-                        side: core_types::Side::Buy,
-                        qty: core_types::Qty(self.current_position_qty.abs()),
-                        order_type: event_model::OrderType::Market,
-                        client_tag: "multi-strategy-consensus-signal".to_string(),
-                    });
-                }
-                out.push(event_model::OrderIntent {
-                    ts: bar.ts,
-                    strategy: self.strategy_id.clone(),
-                    symbol: core_types::Symbol(self.symbol.clone()),
-                    side: core_types::Side::Buy,
-                    qty: core_types::Qty(self.qty),
-                    order_type: event_model::OrderType::Market,
-                    client_tag: "multi-strategy-consensus-signal".to_string(),
-                });
-            }
-        } else if total_conf_sell >= self.confidence_threshold {
-            if !has_short {
-                if has_long {
-                    out.push(event_model::OrderIntent {
-                        ts: bar.ts,
-                        strategy: self.strategy_id.clone(),
-                        symbol: core_types::Symbol(self.symbol.clone()),
-                        side: core_types::Side::Sell,
-                        qty: core_types::Qty(self.current_position_qty),
-                        order_type: event_model::OrderType::Market,
-                        client_tag: "multi-strategy-consensus-signal".to_string(),
-                    });
-                }
-                out.push(event_model::OrderIntent {
-                    ts: bar.ts,
-                    strategy: self.strategy_id.clone(),
-                    symbol: core_types::Symbol(self.symbol.clone()),
-                    side: core_types::Side::Sell,
-                    qty: core_types::Qty(self.qty),
-                    order_type: event_model::OrderType::Market,
-                    client_tag: "multi-strategy-consensus-signal".to_string(),
-                });
-            }
+        // Track time in position
+        if has_long || has_short {
+            self.bars_in_position += 1;
         } else {
-            // Flatten position if below confidence threshold
+            self.bars_in_position = 0;
+        }
+
+        // === EXIT LOGIC (checked before entry) ===
+
+        // Profit target: exit at 1.0 * ATR profit
+        let profit_target = atr * 1.0;
+        if has_long && self.entry_price > 0.0 && price >= self.entry_price + profit_target {
+            out.push(event_model::OrderIntent {
+                ts: bar.ts, strategy: self.strategy_id.clone(),
+                symbol: core_types::Symbol(self.symbol.clone()),
+                side: core_types::Side::Sell,
+                qty: core_types::Qty(self.current_position_qty),
+                order_type: event_model::OrderType::Market,
+                client_tag: "profit-target".to_string(),
+            });
+            self.entry_price = 0.0;
+            self.best_price_since_entry = 0.0;
+            self.bars_in_position = 0;
+            self.bars_since_signal = 0;
+            return;
+        }
+        if has_short && self.entry_price > 0.0 && price <= self.entry_price - profit_target {
+            out.push(event_model::OrderIntent {
+                ts: bar.ts, strategy: self.strategy_id.clone(),
+                symbol: core_types::Symbol(self.symbol.clone()),
+                side: core_types::Side::Buy,
+                qty: core_types::Qty(self.current_position_qty.abs()),
+                order_type: event_model::OrderType::Market,
+                client_tag: "profit-target".to_string(),
+            });
+            self.entry_price = 0.0;
+            self.best_price_since_entry = 0.0;
+            self.bars_in_position = 0;
+            self.bars_since_signal = 0;
+            return;
+        }
+
+        // Hard stop loss: exit at 1.5 * ATR loss
+        let stop_loss = atr * 1.5;
+        if has_long && self.entry_price > 0.0 && price <= self.entry_price - stop_loss {
+            out.push(event_model::OrderIntent {
+                ts: bar.ts, strategy: self.strategy_id.clone(),
+                symbol: core_types::Symbol(self.symbol.clone()),
+                side: core_types::Side::Sell,
+                qty: core_types::Qty(self.current_position_qty),
+                order_type: event_model::OrderType::Market,
+                client_tag: "stop-loss".to_string(),
+            });
+            self.entry_price = 0.0;
+            self.best_price_since_entry = 0.0;
+            self.bars_in_position = 0;
+            self.bars_since_signal = 0;
+            return;
+        }
+        if has_short && self.entry_price > 0.0 && price >= self.entry_price + stop_loss {
+            out.push(event_model::OrderIntent {
+                ts: bar.ts, strategy: self.strategy_id.clone(),
+                symbol: core_types::Symbol(self.symbol.clone()),
+                side: core_types::Side::Buy,
+                qty: core_types::Qty(self.current_position_qty.abs()),
+                order_type: event_model::OrderType::Market,
+                client_tag: "stop-loss".to_string(),
+            });
+            self.entry_price = 0.0;
+            self.best_price_since_entry = 0.0;
+            self.bars_in_position = 0;
+            self.bars_since_signal = 0;
+            return;
+        }
+
+        // Time-based exit: force flatten after max_hold_bars
+        if (has_long || has_short) && self.bars_in_position >= self.max_hold_bars {
             if has_long {
                 out.push(event_model::OrderIntent {
-                    ts: bar.ts,
-                    strategy: self.strategy_id.clone(),
+                    ts: bar.ts, strategy: self.strategy_id.clone(),
                     symbol: core_types::Symbol(self.symbol.clone()),
                     side: core_types::Side::Sell,
                     qty: core_types::Qty(self.current_position_qty),
                     order_type: event_model::OrderType::Market,
-                    client_tag: "multi-strategy-consensus-signal".to_string(),
+                    client_tag: "time-exit".to_string(),
                 });
-            } else if has_short {
+            } else {
                 out.push(event_model::OrderIntent {
-                    ts: bar.ts,
-                    strategy: self.strategy_id.clone(),
+                    ts: bar.ts, strategy: self.strategy_id.clone(),
                     symbol: core_types::Symbol(self.symbol.clone()),
                     side: core_types::Side::Buy,
                     qty: core_types::Qty(self.current_position_qty.abs()),
                     order_type: event_model::OrderType::Market,
-                    client_tag: "multi-strategy-consensus-signal".to_string(),
+                    client_tag: "time-exit".to_string(),
                 });
+            }
+            self.entry_price = 0.0;
+            self.best_price_since_entry = 0.0;
+            self.bars_in_position = 0;
+            self.bars_since_signal = 0;
+            return;
+        }
+
+        // === ENTRY LOGIC: Trend-filtered pullback ===
+        // Step 1: Determine trend using MA relationship
+        let uptrend = self.fast_ma_acc > self.slow_ma_acc;
+
+        // Step 2: Count pullback signals (how oversold/overbought in trend direction)
+        let mut pullback_score = 0u32;
+
+        // Pullback detector 1: RSI in pullback zone
+        if let Some(rsi) = rsi_val {
+            if uptrend && rsi < 45.0 { pullback_score += 1; }
+            if !uptrend && rsi > 55.0 { pullback_score += 1; }
+        }
+
+        // Pullback detector 2: Price below/above Bollinger Band
+        if let Some((lower, _middle, upper)) = bb_bands {
+            if uptrend && price < lower { pullback_score += 1; }
+            if !uptrend && price > upper { pullback_score += 1; }
+        }
+
+        // Pullback detector 3: Price deviation from VWAP
+        let vwap = self.volume_profile.vwap().unwrap_or(price);
+        let vwap_dev = (price - vwap) / atr;
+        if uptrend && vwap_dev < -0.3 { pullback_score += 1; }
+        if !uptrend && vwap_dev > 0.3 { pullback_score += 1; }
+
+        // Pullback detector 4: Price near slow MA support/resistance
+        let ma_dist = (price - self.slow_ma_acc) / atr;
+        if uptrend && ma_dist > -0.5 && ma_dist < 0.3 { pullback_score += 1; }
+        if !uptrend && ma_dist < 0.5 && ma_dist > -0.3 { pullback_score += 1; }
+
+        // Pullback detector 5: VWAP z-score extreme
+        if let Some(z) = vwap_z {
+            if uptrend && z < -0.5 { pullback_score += 1; }
+            if !uptrend && z > 0.5 { pullback_score += 1; }
+        }
+
+        // Regime Filter: suppress in inactive
+        let mut regime_ok = true;
+        if let Some(s) = snap {
+            if s.regime == regime_filter::MarketRegime::Inactive {
+                regime_ok = false;
+            }
+        }
+
+        // Minimum pullback signals required (configurable via confidence)
+        // confidence 0.40 → need 2 signals, 0.60 → need 3, 0.80 → need 4
+        let min_signals = ((self.confidence_threshold * 5.0).ceil() as u32).max(1).min(5);
+        // Post-exit cooldown: wait at least 5 bars after last exit before re-entering
+        // bars_since_signal resets to 0 on exit; entry_price == 0 + no position means we exited
+        let cooldown_ok = self.bars_since_signal >= 5;
+        let entry_signal = regime_ok && cooldown_ok && pullback_score >= min_signals && !(has_long || has_short);
+
+        self.bars_since_signal += 1;
+
+        if entry_signal {
+            self.bars_since_signal = 0;
+            if uptrend {
+                out.push(event_model::OrderIntent {
+                    ts: bar.ts, strategy: self.strategy_id.clone(),
+                    symbol: core_types::Symbol(self.symbol.clone()),
+                    side: core_types::Side::Buy,
+                    qty: core_types::Qty(self.qty),
+                    order_type: event_model::OrderType::Market,
+                    client_tag: "pullback-entry".to_string(),
+                });
+                self.entry_price = price;
+                self.best_price_since_entry = price;
+                self.bars_in_position = 0;
+            } else {
+                out.push(event_model::OrderIntent {
+                    ts: bar.ts, strategy: self.strategy_id.clone(),
+                    symbol: core_types::Symbol(self.symbol.clone()),
+                    side: core_types::Side::Sell,
+                    qty: core_types::Qty(self.qty),
+                    order_type: event_model::OrderType::Market,
+                    client_tag: "pullback-entry".to_string(),
+                });
+                self.entry_price = price;
+                self.best_price_since_entry = price;
+                self.bars_in_position = 0;
             }
         }
     }
@@ -1599,11 +2709,109 @@ fn run_actual_backtest(
         vwap_cum_pv2: 0.0,
         vwap_count: 0,
         live_regime_snap: None,
+        atr_period: 14,
+        atr_sum: 0.0,
+        atr_prev_close: 0.0,
+        atr_count: 0,
+        atr_value: 0.0,
+        bars_since_signal: 0,
+        flatten_cooldown: 4,
+        entry_price: 0.0,
+        best_price_since_entry: 0.0,
+        trailing_stop_atr_mult: 1.5,
+        prev_fast_above_slow: None,
+        max_hold_bars: 25,
+        bars_in_position: 0,
     };
 
     let cfg = BacktestConfig::single(meta, cash, SlippageModel::default());
     let bt = Backtester::new(cfg, strategy, rules);
     let mut report = bt.run(filtered_bars.iter().copied());
+    report.regimes = regimes;
+
+    let json_str = serde_json::to_string(&report)?;
+    Ok(json_str)
+}
+
+/// Run backtest on pre-loaded bars (used by 15m aggregation test harness).
+fn run_actual_backtest_bars(
+    bars: &[event_model::Bar],
+    fast: usize,
+    slow: usize,
+    qty: i64,
+    cash: f64,
+    confidence_threshold: f64,
+) -> Result<String, anyhow::Error> {
+    use core_types::InstrumentMeta;
+    use event_model::Bar;
+    use prop_rules::{PropRules, PropRulesConfig};
+    use regime_filter::RegimeClassifier;
+    use backtester::{BacktestConfig, Backtester};
+    use execution_sim::SlippageModel;
+
+    let meta = InstrumentMeta::es_like();
+    if bars.is_empty() {
+        return Err(anyhow::anyhow!("No bars provided"));
+    }
+
+    let mut rules_cfg = PropRulesConfig::typical_50k_eval();
+    rules_cfg.starting_balance = cash;
+    let rules = PropRules::new(rules_cfg);
+
+    let mut classifier = RegimeClassifier::default_es();
+    let mut regimes = Vec::with_capacity(bars.len());
+    for bar in bars {
+        regimes.push(classifier.on_bar(bar, None));
+    }
+    let regimes_arc = std::sync::Arc::new(regimes.clone());
+
+    let strategy = MultiStrategyConsensusStrategy {
+        strategy_id: core_types::ids::StrategyId::new("multi-strategy-consensus"),
+        symbol: meta.symbol.to_string(),
+        fast,
+        slow,
+        qty,
+        confidence_threshold,
+        regimes: regimes_arc,
+        idx: 0,
+        fast_ma_acc: 0.0,
+        slow_ma_acc: 0.0,
+        volume_profile: volume_profile::VolumeProfile::new(0.25),
+        orb_high: f64::NEG_INFINITY,
+        orb_low: f64::INFINITY,
+        bar_count: 0,
+        current_position_qty: 0,
+        rsi_period: 14,
+        rsi_avg_gain: 0.0,
+        rsi_avg_loss: 0.0,
+        rsi_prev_close: 0.0,
+        rsi_count: 0,
+        bb_period: 20,
+        bb_num_std: 2.0,
+        bb_closes: std::collections::VecDeque::with_capacity(20),
+        vwap_cum_vol: 0.0,
+        vwap_cum_pv: 0.0,
+        vwap_cum_pv2: 0.0,
+        vwap_count: 0,
+        live_regime_snap: None,
+        atr_period: 14,
+        atr_sum: 0.0,
+        atr_prev_close: 0.0,
+        atr_count: 0,
+        atr_value: 0.0,
+        bars_since_signal: 0,
+        flatten_cooldown: 4,
+        entry_price: 0.0,
+        best_price_since_entry: 0.0,
+        trailing_stop_atr_mult: 1.5,
+        prev_fast_above_slow: None,
+        max_hold_bars: 25,
+        bars_in_position: 0,
+    };
+
+    let cfg = BacktestConfig::single(meta, cash, SlippageModel::default());
+    let bt = Backtester::new(cfg, strategy, rules);
+    let mut report = bt.run(bars.iter().copied());
     report.regimes = regimes;
 
     let json_str = serde_json::to_string(&report)?;
